@@ -119,7 +119,8 @@ final class SegundaCotizacionRed
             $dato['confirma_solo_at'] = $s->reporte_enviado_at->copy()->addHours(TrabajoFinalizadoRed::HORAS_AUTO)->toIso8601String();
 
             if (!$s->reporte_confirmado_at) {
-                $porConfirmar[] = $dato;
+                // Solo al dueño (o invitado) se le pide confirmar
+                if (TrabajoFinalizadoRed::puedeConfirmar($user, $orden)) $porConfirmar[] = $dato;
                 continue;
             }
             $resena = TechnicianReview::where('work_order_id', $s->work_order_id)
