@@ -60,52 +60,56 @@ Route::get('/specialties', [SpecialtyController::class, 'index']);
 Route::get('/cuadrilla/verificar-codigo', [\App\Http\Controllers\CuadrillaController::class, 'verificarCodigo'])->middleware('throttle:30,1');
 
 // Calificaciones de Técnicos (Dual-Factor: Relojes ⏱️ y Estrellas ⭐)
-Route::post('/technician-reviews', function (\Illuminate\Http\Request $request) {
+// Con sesión: antes cualquiera, sin iniciar sesión, podía crear o sobrescribir calificaciones.
+// Solo califica el cliente del trabajo (dueño, invitado o su equipo) al técnico que lo atendió.
+Route::middleware('auth:sanctum')->post('/technician-reviews', function (\Illuminate\Http\Request $request) {
     $validated = $request->validate([
         'technician_id' => 'required|exists:users,id',
         'rating_stars'  => 'nullable|numeric|min:1|max:5',
         'rating_time'   => 'required|numeric|min:1|max:5',
         'comment'       => 'nullable|string|max:1000',
-        'work_order_id' => 'nullable|integer',
+        'work_order_id' => 'required_without:service_id|nullable|integer',
         'service_id'    => 'nullable|integer',
     ]);
 
-    $authUser = auth('sanctum')->user() ?: $request->user();
-    $clientId = $authUser ? $authUser->id : $request->input('client_id');
+    $authUser = $request->user();
+    $clientId = $authUser->id;
     $technicianId = (int) $validated['technician_id'];
     $ratingStars = !empty($validated['rating_stars']) ? (float)$validated['rating_stars'] : 5.0;
 
     $scheduledAt = null;
     $arrivedAt = null;
     $delayMinutes = null;
+    $sinPermiso = fn () => response()->json(['status' => 'error', 'message' => 'Solo el cliente del trabajo puede calificar al técnico que lo atendió.'], 403);
 
     if (!empty($validated['work_order_id'])) {
-        $wo = \App\Models\WorkOrder::withoutGlobalScopes()->with('property.client')->find($validated['work_order_id']);
-        if ($wo) {
-            $scheduledAt = $wo->scheduled_at;
-            $arrivedAt = $wo->arrived_at;
-            if (!$clientId && $wo->property?->client?->user_id) {
-                $clientId = $wo->property->client->user_id;
-            }
-            if (!$clientId && $wo->tenant_id) {
-                $firstUser = \App\Models\User::withoutGlobalScopes()->where('tenant_id', $wo->tenant_id)->value('id');
-                if ($firstUser) $clientId = $firstUser;
-            }
+        $wo = \App\Models\WorkOrder::withoutGlobalScopes()->find($validated['work_order_id']);
+        if (!$wo) {
+            return response()->json(['status' => 'error', 'message' => 'Trabajo no encontrado.'], 404);
         }
-    } elseif (!empty($validated['service_id'])) {
-        $serv = \App\Models\Service::withoutGlobalScopes()->with('property.client')->find($validated['service_id']);
-        if ($serv) {
-            $scheduledAt = $serv->scheduled_at ?? $serv->created_at;
-            $arrivedAt = $serv->arrived_at;
-            if (!$clientId && $serv->property?->client?->user_id) {
-                $clientId = $serv->property->client->user_id;
-            }
+        $esCliente = \App\Services\TrabajoFinalizadoRed::esDelCliente($authUser, $wo)
+            || (!in_array((int) $authUser->role_id, [0, 1], true)
+                && \App\Http\Controllers\AjusteCotizacionController::puedeResponderPorDueno($authUser, $wo));
+        // El técnico calificado atendió (o canceló) este trabajo
+        $atendio = (int) $wo->tecnico_id === $technicianId
+            || (int) ($wo->cancelled_technician_id ?? 0) === $technicianId
+            || \Illuminate\Support\Facades\DB::table('network_quotes')->where('work_order_id', $wo->id)->where('technician_id', $technicianId)->exists()
+            || (\Illuminate\Support\Facades\Schema::hasTable('work_order_technician')
+                && \Illuminate\Support\Facades\DB::table('work_order_technician')->where('work_order_id', $wo->id)->where('technician_id', $technicianId)->exists());
+        if (!$esCliente || !$atendio) {
+            return $sinPermiso();
         }
-    }
-
-    // Asegurar que $clientId exista en la tabla users para evitar violación de Foreign Key
-    if (!$clientId || !\App\Models\User::withoutGlobalScopes()->where('id', $clientId)->exists()) {
-        $clientId = \App\Models\User::withoutGlobalScopes()->value('id');
+        $scheduledAt = $wo->scheduled_at;
+        $arrivedAt = $wo->arrived_at;
+    } else {
+        $serv = \App\Models\Service::withoutGlobalScopes()->find($validated['service_id']);
+        if (!$serv || (int) $serv->assigned_to !== $technicianId
+            || !\App\Services\AccesoOrden::puedeVerServicio($authUser, $serv)
+            || \App\Services\RolesRed::esCualquierTecnico($authUser->role_id)) {
+            return $sinPermiso();
+        }
+        $scheduledAt = $serv->scheduled_at ?? $serv->created_at;
+        $arrivedAt = $serv->arrived_at;
     }
 
     if ($scheduledAt && $arrivedAt) {

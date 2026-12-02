@@ -66,6 +66,9 @@ class SegundaCotizacionTest extends TestCase
             $t->string('password')->nullable();
             $t->string('profile_picture')->nullable();
             $t->boolean('is_active')->default(1);
+            $t->decimal('rating_stars_avg', 3, 2)->default(5);
+            $t->decimal('rating_time_avg', 3, 2)->default(5);
+            $t->unsignedInteger('total_reviews_count')->default(0);
             $t->timestamps();
         });
         Schema::create('tenants', function (Blueprint $t) {
@@ -135,9 +138,19 @@ class SegundaCotizacionTest extends TestCase
             $t->unsignedBigInteger('technician_id');
             $t->unsignedBigInteger('client_id');
             $t->unsignedBigInteger('work_order_id')->nullable();
+            $t->unsignedBigInteger('service_id')->nullable();
             $t->decimal('rating_stars', 2, 1)->default(5);
             $t->decimal('rating_time', 2, 1)->default(5);
             $t->text('comment')->nullable();
+            $t->timestamp('scheduled_at')->nullable();
+            $t->timestamp('arrived_at')->nullable();
+            $t->integer('delay_minutes')->nullable();
+            $t->timestamps();
+        });
+        Schema::create('technician_cancellations', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('work_order_id')->nullable();
+            $t->boolean('rated')->default(false);
             $t->timestamps();
         });
     }
@@ -340,5 +353,29 @@ class SegundaCotizacionTest extends TestCase
         DB::table('technician_reviews')->update(['rating_stars' => 5, 'updated_at' => now()]);
         $this->getJson('/api/red/calificaciones-tecnico/pendientes')->assertJsonCount(0, 'actualizar_calificacion');
         $this->assertSame(1, DB::table('technician_reviews')->count());
+    }
+
+    public function test_calificar_exige_sesion_y_ser_el_cliente_del_tecnico_que_atendio(): void
+    {
+        $datos = ['technician_id' => $this->tecnico->id, 'work_order_id' => $this->orden, 'rating_stars' => 2, 'rating_time' => 2];
+
+        // Sin sesión
+        $this->postJson('/api/technician-reviews', $datos)->assertUnauthorized();
+
+        // Un extraño, el propio técnico, o calificar a un técnico que no atendió el trabajo
+        Sanctum::actingAs($this->extrano);
+        $this->postJson('/api/technician-reviews', $datos)->assertForbidden();
+        Sanctum::actingAs($this->tecnico);
+        $this->postJson('/api/technician-reviews', $datos)->assertForbidden();
+        Sanctum::actingAs($this->cliente);
+        $this->postJson('/api/technician-reviews', array_merge($datos, ['technician_id' => $this->otroTecnico->id]))->assertForbidden();
+        $this->assertSame(0, DB::table('technician_reviews')->count());
+
+        // El cliente califica y luego actualiza la misma reseña
+        $this->postJson('/api/technician-reviews', $datos)->assertCreated();
+        $this->postJson('/api/technician-reviews', array_merge($datos, ['rating_stars' => 5]))->assertCreated();
+        $this->assertSame(1, DB::table('technician_reviews')->count());
+        $this->assertEquals(5, (float) DB::table('technician_reviews')->value('rating_stars'));
+        $this->assertSame($this->cliente->id, (int) DB::table('technician_reviews')->value('client_id'));
     }
 }
