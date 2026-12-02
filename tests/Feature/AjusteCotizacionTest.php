@@ -254,6 +254,26 @@ class AjusteCotizacionTest extends TestCase
         $this->proponer()->assertStatus(422);
     }
 
+    public function test_con_el_trabajo_entregado_el_cliente_ya_no_responde_el_ajuste(): void
+    {
+        $this->proponer()->assertOk();
+        $ajusteId = DB::table('network_quote_ajustes')->value('id');
+
+        DB::table('work_orders')->update(['status' => 'Listo']);
+        Sanctum::actingAs($this->cliente);
+        $this->postJson("/api/ajustes-cotizacion/{$ajusteId}/responder", ['accion' => 'aceptar'])->assertStatus(422);
+        $this->assertEquals(120, (float) DB::table('network_quotes')->value('price'));
+    }
+
+    public function test_con_un_ajuste_sin_resolver_no_se_envia_el_reporte(): void
+    {
+        $this->proponer()->assertOk();
+
+        $this->putJson("/api/work-orders/{$this->orden}/status", ['status' => 'Listo'])
+            ->assertStatus(422)->assertJsonFragment(['error' => 'Tienes un ajuste de cotización esperando al cliente. Espera su respuesta o retíralo antes de enviar el reporte.']);
+        $this->assertSame('Asignado', DB::table('work_orders')->value('status'));
+    }
+
     public function test_fotos_opcionales_se_validan(): void
     {
         $fotos = array_map(fn ($i) => UploadedFile::fake()->image("f{$i}.jpg"), range(1, 5));
@@ -272,7 +292,7 @@ class AjusteCotizacionTest extends TestCase
         $this->assertSame('pending', DB::table('network_quotes')->where('id', $pendiente)->value('status'));
 
         Sanctum::actingAs($this->cliente);
-        $this->postJson("/api/network-quotes/{$pendiente}/reject")->assertOk();
+        $this->postJson("/api/network-quotes/{$pendiente}/reject", ['motivo' => 'Muy caro'])->assertOk();
         $this->assertSame('rejected', DB::table('network_quotes')->where('id', $pendiente)->value('status'));
     }
 

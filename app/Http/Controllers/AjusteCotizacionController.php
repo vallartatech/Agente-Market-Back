@@ -212,11 +212,16 @@ class AjusteCotizacionController extends Controller
         $ajuste = NetworkQuoteAjuste::find($ajusteId);
         if (!$ajuste) return response()->json(['success' => false, 'message' => 'Ajuste no encontrado'], 404);
         $orden = WorkOrder::withoutGlobalScopes()->find($ajuste->work_order_id);
-        if (!self::puedeResponderPorDueno($user, $orden)) {
+        // El técnico nunca responde su propio ajuste, aunque comparta empresa con la orden
+        if ((int) $ajuste->technician_id === (int) $user->id || !self::puedeResponderPorDueno($user, $orden)) {
             return response()->json(['success' => false, 'message' => 'Solo el dueño del trabajo puede responder el ajuste'], 403);
         }
         if ($ajuste->status !== 'pending') {
             return response()->json(['success' => false, 'message' => 'Este ajuste ya fue respondido'], 422);
+        }
+        // Trabajo ya entregado o cancelado: el precio ya no cambia
+        if (!in_array($orden->status, self::ESTADOS_AJUSTABLES, true)) {
+            return response()->json(['success' => false, 'message' => 'Este trabajo ya no admite ajustes de cotización'], 422);
         }
 
         $quote = NetworkQuote::withoutGlobalScopes()->find($ajuste->network_quote_id);
@@ -302,7 +307,10 @@ class AjusteCotizacionController extends Controller
         $quote = NetworkQuote::withoutGlobalScopes()->find($ajuste->network_quote_id);
         $decision = $request->input('decision');
 
-        if ($decision === 'cancelar' && $orden && !in_array($orden->status, self::ESTADOS_AJUSTABLES, true)) {
+        if (!$orden) {
+            return response()->json(['success' => false, 'message' => 'Trabajo no encontrado'], 404);
+        }
+        if ($decision === 'cancelar' && !in_array($orden->status, self::ESTADOS_AJUSTABLES, true)) {
             return response()->json(['success' => false, 'message' => 'Este trabajo ya no se puede cancelar'], 422);
         }
 

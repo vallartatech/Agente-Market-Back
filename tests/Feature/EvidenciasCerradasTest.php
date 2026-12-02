@@ -11,7 +11,8 @@ use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 // Evidencias de un trabajo: el técnico deja de editarlas al enviarlo a aprobación,
-// el admin puede corregirlas hasta validarlo y la red (Market) no cambia su flujo.
+// el admin puede corregirlas hasta validarlo. En la red (Market) el técnico las cierra al enviar
+// el reporte al cliente. Solo quien hace el trabajo (o su admin) sube, edita o borra evidencias.
 class EvidenciasCerradasTest extends TestCase
 {
     protected function setUp(): void
@@ -38,6 +39,39 @@ class EvidenciasCerradasTest extends TestCase
             $t->unsignedBigInteger('tenant_id')->nullable();
             $t->unsignedBigInteger('property_id')->nullable();
             $t->string('status')->default('En proceso');
+            $t->unsignedBigInteger('tecnico_id')->nullable();
+            $t->boolean('publish_network')->default(false);
+            $t->timestamps();
+        });
+        Schema::create('network_quotes', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('work_order_id');
+            $t->unsignedBigInteger('technician_id');
+            $t->decimal('price', 10, 2)->default(0);
+            $t->string('status')->default('pending');
+            $t->timestamps();
+        });
+        Schema::create('work_order_technician', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('work_order_id');
+            $t->unsignedBigInteger('technician_id');
+            $t->timestamps();
+        });
+        Schema::create('tenants', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('owner_user_id')->nullable();
+            $t->timestamps();
+        });
+        Schema::create('clients', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('user_id')->nullable();
+            $t->string('email')->nullable();
+            $t->timestamps();
+        });
+        Schema::create('properties', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('tenant_id')->nullable();
+            $t->unsignedBigInteger('client_id')->nullable();
             $t->timestamps();
         });
         Schema::create('services', function (Blueprint $t) {
@@ -59,17 +93,20 @@ class EvidenciasCerradasTest extends TestCase
         });
     }
 
-    private function usuario(int $rol): User
+    // Empresa de los trabajos internos de estas pruebas
+    private const EMPRESA = 7;
+
+    private function usuario(int $rol, ?int $tenant = self::EMPRESA): User
     {
         return User::withoutGlobalScopes()->findOrFail(
-            DB::table('users')->insertGetId(['role_id' => $rol, 'first_name' => "Rol {$rol}", 'email' => uniqid() . '@test.mx'])
+            DB::table('users')->insertGetId(['role_id' => $rol, 'tenant_id' => $tenant, 'first_name' => "Rol {$rol}", 'email' => uniqid() . '@test.mx'])
         );
     }
 
     /** @return array{0:int,1:int} [orden, reporte] */
-    private function trabajoConEvidencia(string $estado): array
+    private function trabajoConEvidencia(string $estado, array $orden = []): array
     {
-        $orden = DB::table('work_orders')->insertGetId(['status' => $estado]);
+        $orden = DB::table('work_orders')->insertGetId(array_merge(['status' => $estado, 'tenant_id' => self::EMPRESA], $orden));
         $reporte = DB::table('work_reports')->insertGetId([
             'work_order_id' => $orden, 'technician_id' => 1, 'stage' => 'antes',
             'image_url' => 'https://x.test/a.jpg', 'description' => '[ANTES] Foto',
@@ -120,11 +157,74 @@ class EvidenciasCerradasTest extends TestCase
         }
     }
 
-    public function test_la_red_conserva_su_flujo(): void
+    public function test_otra_empresa_no_toca_las_evidencias(): void
     {
-        [, $reporte] = $this->trabajoConEvidencia('Listo');
-        Sanctum::actingAs($this->usuario(8));
+        [$orden, $reporte] = $this->trabajoConEvidencia('En proceso');
+        Sanctum::actingAs($this->usuario(2, 99));
 
+        $this->getJson("/api/servicios/work_order-{$orden}/reportes")->assertForbidden();
+        $this->deleteJson("/api/reportes/{$reporte}")->assertForbidden();
+        $this->putJson("/api/work-orders/{$orden}/status", ['status' => 'Cancelado'])->assertForbidden();
+        $this->assertDatabaseHas('work_reports', ['id' => $reporte]);
+        $this->assertSame('En proceso', DB::table('work_orders')->where('id', $orden)->value('status'));
+    }
+
+    /** Orden de la red con su técnico titular (cotización aceptada). @return array{0:int,1:int,2:User} */
+    private function trabajoDeLaRed(string $estado): array
+    {
+        $tecnico = $this->usuario(6, null);
+        [$orden, $reporte] = $this->trabajoConEvidencia($estado, ['tenant_id' => 15, 'publish_network' => 1]);
+        DB::table('network_quotes')->insert(['work_order_id' => $orden, 'technician_id' => $tecnico->id, 'price' => 300, 'status' => 'accepted']);
+        return [$orden, $reporte, $tecnico];
+    }
+
+    public function test_en_la_red_el_tecnico_titular_edita_mientras_trabaja(): void
+    {
+        [, $reporte, $tecnico] = $this->trabajoDeLaRed('Asignado');
+        Sanctum::actingAs($tecnico);
+
+        $this->putJson("/api/reportes/{$reporte}", ['description' => '[ANTES] Mejor foto'])->assertOk();
         $this->deleteJson("/api/reportes/{$reporte}")->assertOk();
+    }
+
+    public function test_en_la_red_otro_tecnico_o_el_cliente_no_tocan_las_evidencias(): void
+    {
+        [$orden, $reporte] = $this->trabajoDeLaRed('Asignado');
+
+        foreach ([$this->usuario(8, null), $this->usuario(6, null), $this->usuario(4, 15)] as $ajeno) {
+            Sanctum::actingAs($ajeno);
+            $this->deleteJson("/api/reportes/{$reporte}")->assertForbidden();
+            $this->putJson("/api/work-orders/{$orden}/status", ['status' => 'Listo'])->assertForbidden();
+        }
+        $this->assertDatabaseHas('work_reports', ['id' => $reporte]);
+        $this->assertSame('Asignado', DB::table('work_orders')->where('id', $orden)->value('status'));
+    }
+
+    public function test_en_la_red_el_reporte_enviado_ya_no_se_modifica(): void
+    {
+        foreach (['Listo', 'Cancelado_Cliente'] as $estado) {
+            [, $reporte, $tecnico] = $this->trabajoDeLaRed($estado);
+            Sanctum::actingAs($tecnico);
+
+            $this->deleteJson("/api/reportes/{$reporte}")->assertForbidden();
+            $this->putJson("/api/reportes/{$reporte}", ['description' => 'Cambio'])->assertForbidden();
+            $this->assertDatabaseHas('work_reports', ['id' => $reporte, 'description' => '[ANTES] Foto']);
+        }
+    }
+
+    public function test_el_cliente_de_la_red_ve_los_reportes_y_un_extrano_no(): void
+    {
+        [$orden] = $this->trabajoDeLaRed('Listo');
+        $cliente = $this->usuario(4, 15);
+        $clienteId = DB::table('clients')->insertGetId(['user_id' => $cliente->id]);
+        $propiedad = DB::table('properties')->insertGetId(['tenant_id' => 15, 'client_id' => $clienteId]);
+        DB::table('work_orders')->where('id', $orden)->update(['property_id' => $propiedad]);
+
+        Sanctum::actingAs($cliente);
+        $this->getJson("/api/servicios/work_order-{$orden}/reportes")->assertOk()->assertJsonCount(1);
+
+        Sanctum::actingAs($this->usuario(4, 33));
+        $this->getJson("/api/servicios/work_order-{$orden}/reportes")->assertForbidden();
+        $this->getJson("/api/servicios/work_order-{$orden}/final-report")->assertForbidden();
     }
 }

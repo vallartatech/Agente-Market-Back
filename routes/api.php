@@ -1533,19 +1533,19 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Rechazar Cotización de la Red
     Route::post('/network-quotes/{id}/reject', function (\Illuminate\Http\Request $request, $id) {
-        // El cliente explica por qué la rechaza (el técnico lo ve para mejorar su oferta)
-        $datos = $request->validate(['motivo' => 'required|string|min:3|max:500']);
-
         $quote = \App\Models\NetworkQuote::withoutGlobalScopes()->find($id);
         if (!$quote) {
             return response()->json(['message' => 'Cotización no encontrada'], 404);
         }
 
-        // Solo el dueño del trabajo (o Root/Admin) rechaza cotizaciones
+        // Solo el dueño del trabajo (o Root/Admin) rechaza cotizaciones; se revisa antes que el motivo
         $ordenDeLaCotizacion = \App\Models\WorkOrder::withoutGlobalScopes()->find($quote->work_order_id);
         if (!\App\Http\Controllers\AjusteCotizacionController::puedeResponderPorDueno(auth('sanctum')->user(), $ordenDeLaCotizacion)) {
             return response()->json(['success' => false, 'message' => 'Solo el dueño del trabajo puede rechazar esta cotización'], 403);
         }
+
+        // El cliente explica por qué la rechaza (el técnico lo ve para mejorar su oferta)
+        $datos = $request->validate(['motivo' => 'required|string|min:3|max:500']);
 
         $quote->status = 'rejected';
         if (\Illuminate\Support\Facades\Schema::hasColumn('network_quotes', 'motivo_rechazo')) {

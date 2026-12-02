@@ -63,10 +63,26 @@ class ServiceController extends Controller
 
     private function motivoEvidenciaCerrada($user, ?string $estado): ?string
     {
-        if (!$user || !in_array((int) $user->role_id, [0, 1, 2], true)) {
+        if (!$user) {
             return null;
         }
         $estado = mb_strtolower(trim((string) $estado));
+
+        // Agente Market: el técnico entrega el reporte al cliente; ya enviado (o cancelado el trabajo)
+        // nadie de la red lo modifica, como ya avisa la galería.
+        if (\App\Services\RolesRed::esTecnico($user->role_id)) {
+            if (in_array($estado, self::ESTADOS_VALIDADOS, true) || $estado === 'por aprobar') {
+                return 'El reporte ya se envió al cliente: sus evidencias ya no se pueden modificar.';
+            }
+            if (str_starts_with($estado, 'cancelado')) {
+                return 'Este trabajo está cancelado: ya no se pueden subir ni modificar evidencias.';
+            }
+            return null;
+        }
+
+        if (!in_array((int) $user->role_id, [0, 1, 2], true)) {
+            return null;
+        }
         if (in_array($estado, self::ESTADOS_VALIDADOS, true)) {
             return 'Este trabajo ya fue validado: sus evidencias ya no se pueden modificar.';
         }
@@ -84,6 +100,19 @@ class ServiceController extends Controller
         return $this->motivoEvidenciaCerrada($user, $estado);
     }
 
+    /** Columna e id del trabajo al que pertenece una evidencia ya guardada. */
+    private function trabajoDeReporte(WorkReport $report): array
+    {
+        return $report->work_order_id
+            ? ['work_order_id', (int) $report->work_order_id]
+            : ['service_id', $report->service_id ? (int) $report->service_id : null];
+    }
+
+    private function sinPermiso(string $mensaje = 'No tienes acceso a este trabajo.')
+    {
+        return response()->json(['success' => false, 'error' => $mensaje], 403);
+    }
+
     public function getReports($id)
     {
         try {
@@ -95,6 +124,9 @@ class ServiceController extends Controller
             }
 
             $column = $parsed['column'];
+            if (!\App\Services\AccesoOrden::puedeVer(auth('sanctum')->user(), $column, $realId)) {
+                return $this->sinPermiso();
+            }
 
             $reports = WorkReport::with('technician:id,first_name,last_name,profile_picture')
                 ->where($column, $realId)
@@ -241,6 +273,11 @@ class ServiceController extends Controller
             $column = $parsed['column'];
             $stage = $this->etapaEvidencia($request);
 
+            // Solo quien hace el trabajo (o su admin) sube evidencias
+            if (!\App\Services\AccesoOrden::puedeTrabajar($request->user(), $column, $realId)) {
+                return $this->sinPermiso('Solo el técnico del trabajo puede subir evidencias.');
+            }
+
             if ($motivo = $this->motivoEvidenciaCerrada($request->user(), $this->estadoDelTrabajo($column, $realId))) {
                 return response()->json(['success' => false, 'error' => $motivo], 403);
             }
@@ -297,6 +334,9 @@ class ServiceController extends Controller
             if (!$report) {
                 return response()->json(['success' => false, 'error' => 'Reporte no encontrado'], 404);
             }
+            if (!\App\Services\AccesoOrden::puedeTrabajar($request->user(), ...$this->trabajoDeReporte($report))) {
+                return $this->sinPermiso('Solo el técnico del trabajo puede modificar sus evidencias.');
+            }
             if ($motivo = $this->motivoReporteCerrado($request->user(), $report)) {
                 return response()->json(['success' => false, 'error' => $motivo], 403);
             }
@@ -331,6 +371,9 @@ class ServiceController extends Controller
             $report = WorkReport::find($id);
             if (!$report) {
                 return response()->json(['success' => false, 'error' => 'Reporte no encontrado'], 404);
+            }
+            if (!\App\Services\AccesoOrden::puedeTrabajar($request->user(), ...$this->trabajoDeReporte($report))) {
+                return $this->sinPermiso('Solo el técnico del trabajo puede borrar sus evidencias.');
             }
             if ($motivo = $this->motivoReporteCerrado($request->user(), $report)) {
                 return response()->json(['success' => false, 'error' => $motivo], 403);
@@ -368,6 +411,9 @@ class ServiceController extends Controller
         [$type, $realId] = $this->columnaReporteFinal($id);
         if ($realId === 'null' || !$realId) {
             return response()->json(['success' => false, 'error' => 'ID de trabajo inválido (null)'], 400);
+        }
+        if (!\App\Services\AccesoOrden::puedeTrabajar($request->user(), $type, (int) $realId)) {
+            return $this->sinPermiso('Solo el técnico del trabajo o su administrador pueden guardar el reporte.');
         }
 
         try {
@@ -409,6 +455,9 @@ class ServiceController extends Controller
             if ($realId === 'null' || !$realId) {
                 return response()->json(null, 200);
             }
+            if (!\App\Services\AccesoOrden::puedeVer($request->user(), $type, (int) $realId)) {
+                return $this->sinPermiso();
+            }
 
             $query = FinalWorkReport::with('creador')->where($type, $realId);
             if ($request->filled('version')) {
@@ -429,6 +478,9 @@ class ServiceController extends Controller
             [$type, $realId] = $this->columnaReporteFinal($id);
             if ($realId === 'null' || !$realId) {
                 return response()->json([], 200);
+            }
+            if (!\App\Services\AccesoOrden::puedeVer(auth('sanctum')->user(), $type, (int) $realId)) {
+                return $this->sinPermiso();
             }
 
             $versiones = FinalWorkReport::with('creador')
