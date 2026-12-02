@@ -857,10 +857,14 @@ Route::middleware('auth:sanctum')->group(function () {
     // data: confirmados por calificar; por_confirmar: reportes enviados que el cliente aún no confirma (48 h y se confirman solos)
     Route::get('/red/calificaciones-tecnico/pendientes', function (\Illuminate\Http\Request $request) {
         $pendientes = \App\Services\TrabajoFinalizadoRed::pendientes($request->user());
+        // Segunda cotización: reportes 2 por confirmar y calificaciones que el cliente puede actualizar
+        $segunda = \App\Services\SegundaCotizacionRed::pendientesCliente($request->user());
         return response()->json([
             'success' => true,
             'data' => $pendientes['calificar'],
             'por_confirmar' => $pendientes['por_confirmar'],
+            'segunda_por_confirmar' => $segunda['por_confirmar'],
+            'actualizar_calificacion' => $segunda['actualizar_calificacion'],
             'horas_auto' => \App\Services\TrabajoFinalizadoRed::HORAS_AUTO,
         ]);
     });
@@ -1141,6 +1145,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/ajustes-cotizacion/{id}/responder', [\App\Http\Controllers\AjusteCotizacionController::class, 'responder'])->whereNumber('id');
     Route::post('/ajustes-cotizacion/{id}/retirar', [\App\Http\Controllers\AjusteCotizacionController::class, 'retirar'])->whereNumber('id');
     Route::post('/ajustes-cotizacion/{id}/decidir', [\App\Http\Controllers\AjusteCotizacionController::class, 'decidir'])->whereNumber('id');
+    // Red: segunda cotización (hija de la aceptada) tras confirmar el reporte 1, y su reporte 2
+    Route::get('/mercado-trabajos/{id}/segunda-cotizacion', [\App\Http\Controllers\SegundaCotizacionController::class, 'index'])->whereNumber('id');
+    Route::post('/mercado-trabajos/{id}/segunda-cotizacion', [\App\Http\Controllers\SegundaCotizacionController::class, 'enviar'])->whereNumber('id');
+    Route::post('/mercado-trabajos/{id}/segunda-cotizacion/enviar-reporte', [\App\Http\Controllers\SegundaCotizacionController::class, 'enviarReporte'])->whereNumber('id');
+    Route::post('/mercado-trabajos/{id}/segunda-cotizacion/confirmar-reporte', [\App\Http\Controllers\SegundaCotizacionController::class, 'confirmarReporte'])->whereNumber('id');
+    Route::post('/segundas-cotizaciones/{id}/responder', [\App\Http\Controllers\SegundaCotizacionController::class, 'responder'])->whereNumber('id');
+    Route::post('/segundas-cotizaciones/{id}/retirar', [\App\Http\Controllers\SegundaCotizacionController::class, 'retirar'])->whereNumber('id');
     // Red: el cliente cancela un trabajo asignado; el técnico retira su cotización o confirma que sigue disponible
     Route::post('/mercado-trabajos/{id}/cancelar-cliente', [\App\Http\Controllers\RedCancelacionController::class, 'cancelarCliente'])->whereNumber('id');
     Route::post('/network-quotes/{id}/retirar', [\App\Http\Controllers\RedCancelacionController::class, 'retirarCotizacion'])->whereNumber('id');

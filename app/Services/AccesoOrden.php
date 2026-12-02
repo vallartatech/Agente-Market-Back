@@ -41,13 +41,14 @@ final class AccesoOrden
         return (int) $tenantId !== 1 || in_array((int) $user->role_id, [1, 2, 3], true);
     }
 
-    private static ?bool $hayCotizacionesRed = null;
-
     /** Técnico de la cotización aceptada de la red, o null (sin la tabla, en pruebas viejas, no hay). */
     private static function titularDeLaRed(WorkOrder $orden): ?int
     {
-        self::$hayCotizacionesRed ??= Schema::hasTable('network_quotes');
-        if (!self::$hayCotizacionesRed) return null;
+        $attrs = request()->attributes;
+        if (!$attrs->has('acceso_orden.cotizaciones_red')) {
+            $attrs->set('acceso_orden.cotizaciones_red', Schema::hasTable('network_quotes'));
+        }
+        if (!$attrs->get('acceso_orden.cotizaciones_red')) return null;
         $id = DB::table('network_quotes')->where('work_order_id', $orden->id)
             ->where('status', 'accepted')->value('technician_id');
         return $id ? (int) $id : null;

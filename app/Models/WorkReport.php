@@ -12,6 +12,7 @@ class WorkReport extends Model
         'technician_id',
         'work_order_component_id',
         'stage', // antes | durante | despues | extra | ticket
+        'fase',  // 1 = reporte de la cotización 1; 2 = de la segunda cotización (Agente Market)
         'image_url',
         'description',
     ];
