@@ -7,7 +7,6 @@ use App\Models\NetworkQuoteAjuste;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Notifications\MovimientoNotificacion;
-use Cloudinary\Cloudinary;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -16,8 +15,9 @@ use Illuminate\Support\Facades\Schema;
 /**
  * Red (Agente Market): ajuste de una cotización ya aceptada.
  *
- * Si el problema resulta más grande, el técnico propone un nuevo precio (v2, v3…) con motivo,
- * desglose opcional de servicios/materiales y fotos opcionales. El dueño lo acepta o lo rechaza.
+ * Desde 2026-12-02 ya no se crean ajustes: los reemplazó la segunda cotización. Los que existen
+ * (aun pendientes) se siguen respondiendo, retirando y viendo como historial.
+ * Antes: el técnico proponía un nuevo precio (v2, v3…) con motivo; el dueño lo aceptaba o rechazaba.
  * - Aceptado: network_quotes.price pasa a ser el nuevo precio (el anterior queda en el historial).
  * - Rechazado: el técnico decide si continúa con el precio vigente o cancela sin penalización.
  */
@@ -25,9 +25,6 @@ class AjusteCotizacionController extends Controller
 {
     // Estados de la orden en los que se puede ajustar: antes de comenzar y ya en curso
     private const ESTADOS_AJUSTABLES = ['Asignado', 'En Progreso'];
-    private const MAX_FOTOS = 4;
-    private const MAX_FILAS = 50;
-    private const IVA = 0.16;
 
     /**
      * ¿Puede este usuario aceptar/rechazar por el dueño de la orden?
@@ -81,126 +78,15 @@ class AjusteCotizacionController extends Controller
         return response()->json(array_merge(['success' => true], $this->resumen($quote, $orden, $esTecnico, $esDueno)));
     }
 
-    // POST /mercado-trabajos/{id}/ajustes — el técnico propone un nuevo precio
+    // POST /mercado-trabajos/{id}/ajustes — ya no se crean ajustes (2026-12-02): los reemplazó la
+    // segunda cotización (SegundaCotizacionController), que se envía tras confirmar el reporte 1.
+    // La ruta se queda para que una versión vieja de la app reciba un mensaje claro.
     public function proponer(Request $request, $workOrderId)
     {
-        $user = $request->user();
-        $orden = WorkOrder::withoutGlobalScopes()->find($workOrderId);
-        if (!$orden) return response()->json(['success' => false, 'message' => 'Trabajo no encontrado'], 404);
-
-        $quote = $this->cotizacionAceptada($orden->id);
-        if (!$quote || (int) $quote->technician_id !== (int) $user->id) {
-            return response()->json(['success' => false, 'message' => 'Solo el técnico con la cotización aceptada puede ajustarla'], 403);
-        }
-        if (!in_array($orden->status, self::ESTADOS_AJUSTABLES, true)) {
-            return response()->json(['success' => false, 'message' => 'Este trabajo ya no admite ajustes de cotización'], 422);
-        }
-        if ($quote->ajustes()->where('status', 'pending')->exists()) {
-            return response()->json(['success' => false, 'message' => 'Ya tienes un ajuste esperando respuesta del cliente'], 422);
-        }
-
-        $request->validate([
-            'precio' => 'required|numeric|min:0|max:99999999',
-            'motivo' => 'required|string|min:5|max:1000',
-            'desglose' => 'nullable|string|max:20000',
-            'fotos' => 'nullable|array|max:' . self::MAX_FOTOS,
-            'fotos.*' => 'image|max:12288',
-            // Pestaña "Cargar archivo": la cotización del técnico en PDF o imagen
-            'archivo' => 'nullable|file|mimes:pdf,jpg,jpeg,png,webp|max:10240',
-            'con_iva' => 'nullable|boolean',
-        ], [
-            'archivo.mimes' => 'El archivo debe ser PDF o imagen (JPG, PNG, WEBP).',
-            'archivo.max' => 'El archivo debe pesar menos de 10 MB.',
-            'motivo.required' => 'Explica al cliente por qué cambia el precio.',
-            'motivo.min' => 'Explica al cliente por qué cambia el precio.',
-            'fotos.max' => 'Puedes adjuntar hasta ' . self::MAX_FOTOS . ' fotos.',
-            'fotos.*.image' => 'Las fotos deben ser imágenes.',
-            'fotos.*.max' => 'Cada foto debe pesar menos de 12 MB.',
-        ]);
-
-        $desglose = $this->limpiarDesglose($request->input('desglose'));
-        $conIva = $request->boolean('con_iva');
-        // Con desglose, el total es la suma de las filas (+16% si marcó IVA); no se confía en el precio enviado
-        $precio = $desglose
-            ? round($this->totalDesglose($desglose) * ($conIva ? 1 + self::IVA : 1), 2)
-            : round((float) $request->input('precio'), 2);
-        $precioAnterior = (float) $quote->price;
-
-        if (!$desglose && !$request->hasFile('archivo')) {
-            return response()->json(['success' => false, 'message' => 'Agrega al menos un concepto o material, o carga el archivo de la cotización.'], 422);
-        }
-
-        if (abs($precio - $precioAnterior) < 0.01) {
-            return response()->json(['success' => false, 'message' => 'El nuevo precio es igual al vigente'], 422);
-        }
-
-        $fotos = [];
-        try {
-            foreach ((array) $request->file('fotos', []) as $foto) {
-                $fotos[] = $this->subirFoto($foto->getRealPath());
-            }
-        } catch (\Throwable $e) {
-            Log::error('Ajuste de cotización: error subiendo fotos: ' . $e->getMessage());
-            return response()->json(['success' => false, 'message' => 'No se pudieron subir las fotos. Inténtalo de nuevo.'], 500);
-        }
-
-        $archivo = null;
-        if ($request->hasFile('archivo')) {
-            try {
-                $archivo = [
-                    'archivo_url' => $this->subirArchivo($request->file('archivo')->getRealPath()),
-                    'archivo_nombre' => mb_substr($request->file('archivo')->getClientOriginalName(), 0, 191),
-                ];
-            } catch (\Throwable $e) {
-                Log::error('Ajuste de cotización: error subiendo el archivo: ' . $e->getMessage());
-                return response()->json(['success' => false, 'message' => 'No se pudo subir el archivo. Inténtalo de nuevo.'], 500);
-            }
-        }
-        // Mientras no corra la migración 2026_11_13_140000, el archivo y el IVA no se guardan aparte
-        $extra = Schema::hasColumn('network_quote_ajustes', 'con_iva')
-            ? (($archivo ?? []) + ['con_iva' => $conIva])
-            : [];
-
-        $ajuste = DB::transaction(function () use ($quote, $orden, $user, $precio, $precioAnterior, $request, $desglose, $fotos, $extra) {
-            // Sin el orderBy de la relación: MAX con ORDER BY falla con ONLY_FULL_GROUP_BY
-            $ultima = (int) NetworkQuoteAjuste::where('network_quote_id', $quote->id)->lockForUpdate()->max('version');
-            $version = max($ultima, 1) + 1;
-            return NetworkQuoteAjuste::create($extra + [
-                'network_quote_id' => $quote->id,
-                'work_order_id' => $orden->id,
-                'technician_id' => $user->id,
-                'version' => $version,
-                'precio_anterior' => $precioAnterior,
-                'precio' => $precio,
-                'motivo' => trim($request->input('motivo')),
-                'desglose' => $desglose,
-                'fotos' => $fotos ?: null,
-                'status' => 'pending',
-            ]);
-        });
-
-        $this->anotarEnChat($quote, $user, sprintf(
-            '📝 [AJUSTE DE COTIZACIÓN v%d]: propongo cambiar el precio de %s a %s. Motivo: "%s"',
-            $ajuste->version, $this->dinero($precioAnterior), $this->dinero($precio), $ajuste->motivo
-        ));
-
-        // Avisar al dueño y a los invitados de la propiedad (campanita + push)
-        foreach (\App\Services\AccesoPropiedad::interesadosDeOrden($orden->id) as $duenoId) {
-            $this->avisar(
-                (int) $duenoId,
-                'Ajuste de cotización',
-                sprintf('%s propone cambiar el precio de "%s" de %s a %s. Revísalo para que pueda continuar.',
-                    $this->nombre($user), $this->tituloOrden($orden), $this->dinero($precioAnterior), $this->dinero($precio)),
-                '/red-autonomos?trabajo=' . $orden->id,
-                'ajuste_cotizacion_propuesto',
-                $orden->id
-            );
-        }
-
-        return response()->json(array_merge(
-            ['success' => true, 'message' => 'Ajuste enviado. El cliente debe aceptarlo.'],
-            $this->resumen($quote->fresh(), $orden, true, false)
-        ));
+        return response()->json([
+            'success' => false,
+            'message' => 'El ajuste de cotización ya no existe. Si el trabajo resultó más grande, termina y envía el reporte; cuando el cliente lo confirme podrás enviarle una segunda cotización.',
+        ], 410);
     }
 
     // POST /ajustes-cotizacion/{id}/responder — el dueño acepta o rechaza
@@ -396,7 +282,7 @@ class AjusteCotizacionController extends Controller
             'precio_vigente' => (float) $quote->price,
             'ajuste_pendiente' => $pendiente ? $this->formato($pendiente) : null,
             'ajuste_por_decidir' => $porDecidir ? $this->formato($porDecidir) : null,
-            'puede_ajustar' => $esTecnico && $orden && in_array($orden->status, self::ESTADOS_AJUSTABLES, true) && !$pendiente && !$porDecidir,
+            'puede_ajustar' => false, // ya no se crean ajustes (ver proponer)
             'puede_responder' => $esDueno,
             'ajustes' => $ajustes->map(fn ($a) => $this->formato($a))->values(),
         ];
@@ -420,52 +306,6 @@ class AjusteCotizacionController extends Controller
             'created_at' => optional($a->created_at)->toIso8601String(),
             'respondido_at' => optional($a->respondido_at)->toIso8601String(),
         ];
-    }
-
-    // Filas válidas de servicios y materiales; null si no hay ninguna
-    private function limpiarDesglose($json): ?array
-    {
-        if (!$json) return null;
-        $datos = json_decode($json, true);
-        if (!is_array($datos)) return null;
-
-        $limpio = [];
-        foreach (['servicios', 'materiales'] as $grupo) {
-            $filas = [];
-            foreach (array_slice((array) ($datos[$grupo] ?? []), 0, self::MAX_FILAS) as $f) {
-                $desc = trim(mb_substr((string) ($f['descripcion'] ?? ''), 0, 200));
-                $cant = max(0, (float) ($f['cantidad'] ?? 0));
-                $precio = max(0, (float) ($f['precio'] ?? 0));
-                if ($desc === '' && $precio <= 0) continue;
-                $filas[] = ['descripcion' => $desc, 'cantidad' => $cant ?: 1, 'precio' => round($precio, 2)];
-            }
-            $limpio[$grupo] = $filas;
-        }
-
-        return ($limpio['servicios'] || $limpio['materiales']) ? $limpio : null;
-    }
-
-    private function totalDesglose(array $desglose): float
-    {
-        $total = 0;
-        foreach (['servicios', 'materiales'] as $grupo) {
-            foreach ($desglose[$grupo] ?? [] as $f) {
-                $total += $f['cantidad'] * $f['precio'];
-            }
-        }
-        return round($total, 2);
-    }
-
-    private function subirArchivo(string $ruta): string
-    {
-        $cloudinary = new Cloudinary(env('CLOUDINARY_URL') ?: config('cloudinary.cloud_url'));
-        return $cloudinary->uploadApi()->upload($ruta, ['folder' => 'ajustes_cotizacion/archivos', 'resource_type' => 'auto'])['secure_url'];
-    }
-
-    private function subirFoto(string $ruta): string
-    {
-        $cloudinary = new Cloudinary(env('CLOUDINARY_URL') ?: config('cloudinary.cloud_url'));
-        return $cloudinary->uploadApi()->upload($ruta, ['folder' => 'ajustes_cotizacion', 'resource_type' => 'image'])['secure_url'];
     }
 
     // Deja constancia en el chat de la cotización (historial que ya ven ambos)

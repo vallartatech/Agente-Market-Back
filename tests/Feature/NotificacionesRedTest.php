@@ -334,12 +334,14 @@ class NotificacionesRedTest extends TestCase
         $this->cotizarYAceptar();
         Notification::fake();
 
-        Sanctum::actingAs($this->tecnico);
-        $this->postJson("/api/mercado-trabajos/{$this->orden}/ajustes", ['precio' => 850, 'motivo' => 'El compresor está dañado.', 'desglose' => json_encode(['servicios' => [['descripcion' => 'Compresor', 'cantidad' => 1, 'precio' => 850]]])])->assertOk();
-        Notification::assertSentTo($this->cliente, \App\Notifications\MovimientoNotificacion::class);
+        // Ajuste que ya existía (desde 2026-12-02 ya no se crean: los reemplazó la segunda cotización)
+        $ajusteId = DB::table('network_quote_ajustes')->insertGetId([
+            'network_quote_id' => DB::table('network_quotes')->where('work_order_id', $this->orden)->where('status', 'accepted')->value('id'),
+            'work_order_id' => $this->orden, 'technician_id' => $this->tecnico->id, 'version' => 2,
+            'precio_anterior' => 500, 'precio' => 850, 'motivo' => 'El compresor está dañado.', 'status' => 'pending',
+        ]);
 
         Sanctum::actingAs($this->cliente);
-        $ajusteId = (int) DB::table('network_quote_ajustes')->value('id');
         $this->postJson("/api/ajustes-cotizacion/{$ajusteId}/responder", ['accion' => 'aceptar'])->assertOk();
         Notification::assertSentTo($this->tecnico, \App\Notifications\MovimientoNotificacion::class);
 
