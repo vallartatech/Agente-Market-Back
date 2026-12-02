@@ -88,10 +88,22 @@ abre la misma ventana.
   puede pedir otro horario.
 - Cuando el técnico llegue, la app le avisará: toque **Confirmar llegada** para que pueda
   comenzar el trabajo.
-- Si el técnico propone **ajustar el precio**, verá el nuevo precio y el motivo. El técnico no
-  comenzará hasta que responda. Si acepta, el precio cambia. Si rechaza, el precio se queda
-  igual y el técnico decide si continúa con ese precio o cancela.
-- Al terminar, puede **calificar** el servicio y la puntualidad del técnico.
+- Al terminar, el técnico le envía el **reporte**. Revíselo y toque **Confirmar reporte**; si
+  no lo confirma, se confirma solo a las 48 horas. Después puede **calificar** el servicio y la
+  puntualidad del técnico.
+
+## Segunda cotización
+
+- Si el trabajo resultó más grande de lo que se describió, lo platican en persona o por chat.
+  Si se ponen de acuerdo, el técnico le envía una **segunda cotización** después de que usted
+  confirme el primer reporte. La primera cotización no cambia.
+- La segunda cotización puede traer un descuento acordado (por ejemplo, lo que ya pagó en la
+  primera). Usted ve el total del trabajo: primera más segunda.
+- La puede **aceptar** o **rechazar** (con un motivo, si quiere). Si la rechaza, el técnico puede
+  corregirla y enviarla de nuevo. Solo hay una segunda cotización por trabajo.
+- Si la acepta, el técnico hace el trabajo y le envía un **segundo reporte** con fotos de antes y
+  después. También lo confirma (o se confirma solo a las 48 horas) y puede actualizar la
+  calificación que ya había dejado.
 
 ## Cancelar un servicio
 

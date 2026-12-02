@@ -808,6 +808,13 @@ class PropertyController extends Controller
             if ($workOrders->isEmpty()) {
                 return response()->json(['error' => 'No se encontraron órdenes para este lote'], 404);
             }
+            $request->validate([
+                'status' => 'required|in:Por Hacer,En Proceso,Por Aprobar,Listo,Rechazado,Cancelado'
+            ]);
+            // Solo quien trabaja las órdenes (o su admin) cambia su estado
+            if ($workOrders->contains(fn ($wo) => !\App\Services\AccesoOrden::puedeTrabajarOrden($user, $wo))) {
+                return response()->json(['error' => 'No puedes cambiar el estado de este lote.'], 403);
+            }
             foreach ($workOrders as $wo) {
                 $wo->status = $nuevoEstado;
                 $wo->updated_at = now();
@@ -825,9 +832,27 @@ class PropertyController extends Controller
             $workOrder = WorkOrder::withoutGlobalScopes()->with('property')->findOrFail($id);
             $oldStatus = $workOrder->status;
 
+            // Solo quien hace el trabajo (o su admin) cambia el estado; antes cualquier sesión podía
+            if (!\App\Services\AccesoOrden::puedeTrabajarOrden($user, $workOrder)) {
+                return response()->json(['error' => 'No puedes cambiar el estado de este trabajo.'], 403);
+            }
+
             // Un trabajo ya aprobado no regresa a "Por Aprobar" si el técnico vuelve a finalizarlo
             if ($nuevoEstado === 'Por Aprobar' && $oldStatus === 'Listo') {
                 $nuevoEstado = 'Listo';
+            }
+
+            // Agente Market: con un ajuste de cotización sin resolver no se entrega el reporte
+            // (si no, el cliente podría aceptar un precio nuevo con el trabajo ya terminado)
+            if (in_array($nuevoEstado, ['Por Aprobar', 'Listo'], true) && !in_array($oldStatus, ['Por Aprobar', 'Listo'], true)
+                && \Illuminate\Support\Facades\Schema::hasTable('network_quote_ajustes')) {
+                $ajustes = DB::table('network_quote_ajustes')->where('work_order_id', $workOrder->id);
+                if ((clone $ajustes)->where('status', 'pending')->exists()) {
+                    return response()->json(['error' => 'Tienes un ajuste de cotización esperando al cliente. Espera su respuesta o retíralo antes de enviar el reporte.'], 422);
+                }
+                if ((clone $ajustes)->where('status', 'rejected')->whereNull('decision_tecnico')->exists()) {
+                    return response()->json(['error' => 'El cliente rechazó tu ajuste de cotización. Decide si continúas con el precio vigente antes de enviar el reporte.'], 422);
+                }
             }
 
             // Con varios elementos, cada uno necesita su ANTES y su DESPUÉS para terminarse

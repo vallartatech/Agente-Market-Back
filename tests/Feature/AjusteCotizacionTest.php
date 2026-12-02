@@ -128,29 +128,31 @@ class AjusteCotizacionTest extends TestCase
         return User::withoutGlobalScopes()->find($id);
     }
 
-    // Como el cotizador: el total sale de los conceptos (un concepto con el precio pedido)
-    private function proponer(array $datos = [])
+    // Ajuste pendiente como los que ya existen en producción (desde 2026-12-02 ya no se crean)
+    private function ajustePendiente(float $precio = 850): int
     {
-        Sanctum::actingAs($this->tecnico);
-        $precio = $datos['precio'] ?? 850;
-        return $this->postJson("/api/mercado-trabajos/{$this->orden}/ajustes", array_merge([
-            'precio' => $precio,
-            'motivo' => 'El compresor está dañado y hay que cambiarlo.',
-            'desglose' => json_encode(['servicios' => [['descripcion' => 'Cambio de compresor', 'cantidad' => 1, 'precio' => $precio]], 'materiales' => []]),
-        ], $datos));
+        return DB::table('network_quote_ajustes')->insertGetId([
+            'network_quote_id' => $this->cotizacion, 'work_order_id' => $this->orden, 'technician_id' => $this->tecnico->id,
+            'version' => 2, 'precio_anterior' => 120, 'precio' => $precio,
+            'motivo' => 'El compresor está dañado y hay que cambiarlo.', 'status' => 'pending',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
     }
 
-    public function test_el_tecnico_propone_y_el_cliente_acepta_con_historial(): void
+    public function test_ya_no_se_crean_ajustes_los_reemplazo_la_segunda_cotizacion(): void
     {
-        $this->proponer()->assertOk()
-            ->assertJsonPath('ajuste_pendiente.version', 2)
-            ->assertJsonPath('ajuste_pendiente.precio_anterior', 120)
-            ->assertJsonPath('puede_ajustar', false);
+        Sanctum::actingAs($this->tecnico);
+        $this->postJson("/api/mercado-trabajos/{$this->orden}/ajustes", ['precio' => 850, 'motivo' => 'Más trabajo'])
+            ->assertStatus(410);
+        $this->assertSame(0, DB::table('network_quote_ajustes')->count());
 
-        // Mientras está pendiente no se puede mandar otro
-        $this->proponer(['precio' => 900])->assertStatus(422);
+        $this->getJson("/api/mercado-trabajos/{$this->orden}/ajustes")->assertOk()->assertJsonPath('puede_ajustar', false);
+    }
 
-        $ajusteId = DB::table('network_quote_ajustes')->value('id');
+    public function test_el_cliente_acepta_un_ajuste_que_ya_existia_con_historial(): void
+    {
+        $ajusteId = $this->ajustePendiente();
+
         Sanctum::actingAs($this->cliente);
         $this->postJson("/api/ajustes-cotizacion/{$ajusteId}/responder", ['accion' => 'aceptar'])
             ->assertOk()
@@ -158,46 +160,25 @@ class AjusteCotizacionTest extends TestCase
             ->assertJsonPath('precio_original', 120);
 
         $this->assertEquals(850, (float) DB::table('network_quotes')->value('price'));
-
-        // Un segundo ajuste es la v3 y parte del precio vigente
-        $this->proponer(['precio' => 1000])->assertOk()
-            ->assertJsonPath('ajuste_pendiente.version', 3)
-            ->assertJsonPath('ajuste_pendiente.precio_anterior', 850);
     }
 
-    public function test_con_desglose_el_total_es_la_suma_de_las_filas(): void
+    public function test_solo_el_dueno_responde(): void
     {
-        $desglose = json_encode([
-            'servicios' => [['descripcion' => 'Cambio de compresor', 'cantidad' => 1, 'precio' => 600]],
-            'materiales' => [['descripcion' => 'Gas', 'cantidad' => 2, 'precio' => 150], ['descripcion' => '', 'cantidad' => 1, 'precio' => 0]],
-        ]);
-
-        $this->proponer(['precio' => 1, 'desglose' => $desglose])->assertOk()
-            ->assertJsonPath('ajuste_pendiente.precio', 900)
-            ->assertJsonCount(1, 'ajuste_pendiente.desglose.materiales');
-    }
-
-    public function test_solo_el_dueno_responde_y_solo_el_tecnico_propone(): void
-    {
-        Sanctum::actingAs($this->intruso);
-        $this->postJson("/api/mercado-trabajos/{$this->orden}/ajustes", ['precio' => 1, 'motivo' => 'Quiero cobrar más'])
-            ->assertStatus(403);
-
-        $this->proponer()->assertOk();
-        $ajusteId = DB::table('network_quote_ajustes')->value('id');
+        $ajusteId = $this->ajustePendiente();
 
         // El propio técnico no puede aceptar su ajuste
         Sanctum::actingAs($this->tecnico);
         $this->postJson("/api/ajustes-cotizacion/{$ajusteId}/responder", ['accion' => 'aceptar'])->assertStatus(403);
 
         Sanctum::actingAs($this->intruso);
+        $this->postJson("/api/ajustes-cotizacion/{$ajusteId}/responder", ['accion' => 'aceptar'])->assertStatus(403);
         $this->getJson("/api/mercado-trabajos/{$this->orden}/ajustes")->assertStatus(403);
+        $this->assertSame('pending', DB::table('network_quote_ajustes')->value('status'));
     }
 
     public function test_tras_rechazo_el_tecnico_continua_con_el_precio_vigente(): void
     {
-        $this->proponer()->assertOk();
-        $ajusteId = DB::table('network_quote_ajustes')->value('id');
+        $ajusteId = $this->ajustePendiente();
 
         Sanctum::actingAs($this->cliente);
         $this->postJson("/api/ajustes-cotizacion/{$ajusteId}/responder", ['accion' => 'rechazar'])->assertOk();
@@ -205,20 +186,17 @@ class AjusteCotizacionTest extends TestCase
 
         Sanctum::actingAs($this->tecnico);
         $this->getJson("/api/mercado-trabajos/{$this->orden}/ajustes")
-            ->assertJsonPath('ajuste_por_decidir.id', $ajusteId)
-            ->assertJsonPath('puede_ajustar', false);
+            ->assertJsonPath('ajuste_por_decidir.id', $ajusteId);
 
         $this->postJson("/api/ajustes-cotizacion/{$ajusteId}/decidir", ['decision' => 'continuar'])
             ->assertOk()
-            ->assertJsonPath('ajuste_por_decidir', null)
-            ->assertJsonPath('puede_ajustar', true);
+            ->assertJsonPath('ajuste_por_decidir', null);
         $this->assertSame('Asignado', DB::table('work_orders')->value('status'));
     }
 
     public function test_tras_rechazo_el_tecnico_cancela_sin_penalizacion(): void
     {
-        $this->proponer()->assertOk();
-        $ajusteId = DB::table('network_quote_ajustes')->value('id');
+        $ajusteId = $this->ajustePendiente();
 
         Sanctum::actingAs($this->cliente);
         $this->postJson("/api/ajustes-cotizacion/{$ajusteId}/responder", ['accion' => 'rechazar'])->assertOk();
@@ -237,27 +215,32 @@ class AjusteCotizacionTest extends TestCase
 
     public function test_el_tecnico_retira_su_ajuste_pendiente(): void
     {
-        $this->proponer()->assertOk();
-        $ajusteId = DB::table('network_quote_ajustes')->value('id');
+        $ajusteId = $this->ajustePendiente();
 
+        Sanctum::actingAs($this->tecnico);
         $this->postJson("/api/ajustes-cotizacion/{$ajusteId}/retirar")->assertOk()
-            ->assertJsonPath('ajuste_pendiente', null)
-            ->assertJsonPath('puede_ajustar', true);
+            ->assertJsonPath('ajuste_pendiente', null);
         $this->assertSame('retirado', DB::table('network_quote_ajustes')->value('status'));
     }
 
-    public function test_no_se_ajusta_un_trabajo_terminado_ni_con_el_mismo_precio(): void
+    public function test_con_el_trabajo_entregado_el_cliente_ya_no_responde_el_ajuste(): void
     {
-        $this->proponer(['precio' => 120])->assertStatus(422);
+        $ajusteId = $this->ajustePendiente();
 
         DB::table('work_orders')->update(['status' => 'Listo']);
-        $this->proponer()->assertStatus(422);
+        Sanctum::actingAs($this->cliente);
+        $this->postJson("/api/ajustes-cotizacion/{$ajusteId}/responder", ['accion' => 'aceptar'])->assertStatus(422);
+        $this->assertEquals(120, (float) DB::table('network_quotes')->value('price'));
     }
 
-    public function test_fotos_opcionales_se_validan(): void
+    public function test_con_un_ajuste_sin_resolver_no_se_envia_el_reporte(): void
     {
-        $fotos = array_map(fn ($i) => UploadedFile::fake()->image("f{$i}.jpg"), range(1, 5));
-        $this->proponer(['fotos' => $fotos])->assertStatus(422)->assertJsonValidationErrors('fotos');
+        $this->ajustePendiente();
+
+        Sanctum::actingAs($this->tecnico);
+        $this->putJson("/api/work-orders/{$this->orden}/status", ['status' => 'Listo'])
+            ->assertStatus(422)->assertJsonFragment(['error' => 'Tienes un ajuste de cotización esperando al cliente. Espera su respuesta o retíralo antes de enviar el reporte.']);
+        $this->assertSame('Asignado', DB::table('work_orders')->value('status'));
     }
 
     public function test_aceptar_o_rechazar_una_cotizacion_de_la_red_solo_el_dueno(): void
@@ -272,17 +255,8 @@ class AjusteCotizacionTest extends TestCase
         $this->assertSame('pending', DB::table('network_quotes')->where('id', $pendiente)->value('status'));
 
         Sanctum::actingAs($this->cliente);
-        $this->postJson("/api/network-quotes/{$pendiente}/reject")->assertOk();
+        $this->postJson("/api/network-quotes/{$pendiente}/reject", ['motivo' => 'Muy caro'])->assertOk();
         $this->assertSame('rejected', DB::table('network_quotes')->where('id', $pendiente)->value('status'));
     }
 
-    public function test_con_iva_suma_el_16_por_ciento_y_sin_conceptos_ni_archivo_no_se_envia(): void
-    {
-        $this->proponer(['precio' => 1000, 'con_iva' => true])->assertOk()
-            ->assertJsonPath('ajuste_pendiente.precio', 1160)
-            ->assertJsonPath('ajuste_pendiente.con_iva', true);
-
-        DB::table('network_quote_ajustes')->update(['status' => 'retirado']);
-        $this->proponer(['desglose' => null])->assertStatus(422);
-    }
 }

@@ -607,8 +607,9 @@ class ElementosYMantenimientoTest extends TestCase
 
     public function test_con_varios_elementos_no_se_termina_sin_antes_y_despues_de_cada_uno(): void
     {
-        Sanctum::actingAs($this->usuario(2));
+        Sanctum::actingAs($tecnico = $this->usuario(2));
         $orden = $this->orden(['AA Sala', 'AA Cuarto']);
+        $orden->forceFill(['tecnico_id' => $tecnico->id])->save(); // solo su técnico lo termina
         [$a, $b] = $orden->elementos()->pluck('id')->all();
 
         $this->evidencia($orden, 'antes', $a);
@@ -627,9 +628,10 @@ class ElementosYMantenimientoTest extends TestCase
 
     public function test_una_orden_vieja_y_una_de_un_elemento_no_exigen_nada_nuevo(): void
     {
-        Sanctum::actingAs($this->usuario(2));
+        Sanctum::actingAs($tecnico = $this->usuario(2));
 
         foreach ([$this->orden(), $this->orden(['AA Sala'])] as $orden) {
+            $orden->forceFill(['tecnico_id' => $tecnico->id])->save(); // solo su técnico lo termina
             $this->putJson("/api/work-orders/{$orden->id}/status", ['status' => 'Listo'])
                 ->assertOk()
                 ->assertJsonFragment(['status' => 'Por Aprobar']);
