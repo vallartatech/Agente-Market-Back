@@ -47,7 +47,9 @@ return [
     |
     */
 
-    'expiration' => 2160, // 36 Horas
+    // null = la sesión no vence sola; dura hasta que el usuario cierre sesión.
+    // Para volver a poner un límite, define SANCTUM_EXPIRATION (en minutos) en el .env.
+    'expiration' => env('SANCTUM_EXPIRATION') !== null ? (int) env('SANCTUM_EXPIRATION') : null,
 
     /*
     |--------------------------------------------------------------------------
