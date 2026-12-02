@@ -312,6 +312,29 @@ class SegundaCotizacionTest extends TestCase
         $this->getJson('/api/red/calificaciones-tecnico/pendientes')->assertJsonCount(0, 'segunda_por_confirmar');
     }
 
+    public function test_solo_el_dueno_confirma_el_reporte_dos_no_otro_de_su_empresa(): void
+    {
+        $this->confirmarReporteUno();
+        $this->enviar()->assertOk();
+        $this->responder('aceptar')->assertOk();
+        $this->fotoFaseDos('antes');
+        $this->fotoFaseDos('despues');
+        Sanctum::actingAs($this->tecnico);
+        $this->postJson("/api/mercado-trabajos/{$this->orden}/segunda-cotizacion/enviar-reporte")->assertOk();
+
+        // Otro cliente de la misma empresa: lo ve, pero no lo confirma ni se le pide
+        $companero = $this->usuario(4, 15, 'companero@red.mx');
+        Sanctum::actingAs($companero);
+        $this->getJson("/api/mercado-trabajos/{$this->orden}/segunda-cotizacion")->assertOk()->assertJsonPath('puede_confirmar', false);
+        $this->getJson('/api/red/calificaciones-tecnico/pendientes')->assertJsonCount(0, 'segunda_por_confirmar');
+        $this->postJson("/api/mercado-trabajos/{$this->orden}/segunda-cotizacion/confirmar-reporte")->assertForbidden();
+        $this->assertNull(DB::table('segundas_cotizaciones')->value('reporte_confirmado_at'));
+
+        Sanctum::actingAs($this->cliente);
+        $this->getJson("/api/mercado-trabajos/{$this->orden}/segunda-cotizacion")->assertJsonPath('puede_confirmar', true);
+        $this->postJson("/api/mercado-trabajos/{$this->orden}/segunda-cotizacion/confirmar-reporte")->assertOk();
+    }
+
     public function test_el_reporte_dos_se_confirma_solo_a_las_48_horas(): void
     {
         $this->confirmarReporteUno();

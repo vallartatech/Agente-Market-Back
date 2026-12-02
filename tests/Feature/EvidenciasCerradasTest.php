@@ -212,6 +212,24 @@ class EvidenciasCerradasTest extends TestCase
         }
     }
 
+    public function test_el_tecnico_de_cuadrilla_sube_evidencias_pero_no_envia_el_reporte(): void
+    {
+        // Trabajo de la cuadrilla: el contratista (7) es el titular; su técnico (8) va a la casa
+        $contratista = $this->usuario(7, 40);
+        $miembro = $this->usuario(8, 40);
+        [$orden, $reporte] = $this->trabajoConEvidencia('Asignado', ['tenant_id' => 15, 'publish_network' => 1, 'tecnico_id' => $contratista->id]);
+        DB::table('network_quotes')->insert(['work_order_id' => $orden, 'technician_id' => $contratista->id, 'price' => 300, 'status' => 'accepted']);
+        DB::table('work_order_technician')->insert(['work_order_id' => $orden, 'technician_id' => $miembro->id]);
+
+        Sanctum::actingAs($miembro);
+        $this->putJson("/api/reportes/{$reporte}", ['description' => '[ANTES] Foto del miembro'])->assertOk();
+        $this->putJson("/api/work-orders/{$orden}/status", ['status' => 'Listo'])->assertForbidden()
+            ->assertJsonPath('error', 'El reporte lo envía tu contratista: avísale que ya terminaste.');
+        $this->assertSame('Asignado', DB::table('work_orders')->where('id', $orden)->value('status'));
+
+        $this->assertTrue(\App\Services\AccesoOrden::puedeEntregarOrden($contratista, \App\Models\WorkOrder::withoutGlobalScopes()->find($orden)));
+    }
+
     public function test_el_cliente_de_la_red_ve_los_reportes_y_un_extrano_no(): void
     {
         [$orden] = $this->trabajoDeLaRed('Listo');

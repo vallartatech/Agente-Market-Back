@@ -898,6 +898,10 @@ Route::middleware('auth:sanctum')->group(function () {
         if (!$orden || !$orden->publish_network || !\App\Services\TrabajoFinalizadoRed::esDelCliente($request->user(), $orden)) {
             return response()->json(['error' => 'No tienes acceso a este trabajo.'], 403);
         }
+        // Lo ve su empresa, pero solo el dueño (o un invitado de la propiedad) lo confirma
+        if (!\App\Services\TrabajoFinalizadoRed::puedeConfirmar($request->user(), $orden)) {
+            return response()->json(['error' => 'Solo el dueño del trabajo puede confirmar el reporte.'], 403);
+        }
         if (!$orden->report_sent_at) {
             return response()->json(['error' => 'El técnico aún no envía el reporte.'], 422);
         }

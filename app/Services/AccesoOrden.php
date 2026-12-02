@@ -84,6 +84,23 @@ final class AccesoOrden
         return in_array($rol, self::ROLES_INTERNOS_QUE_TRABAJAN, true) && self::mismaEmpresa($user, $orden->tenant_id);
     }
 
+    /**
+     * Entregar el trabajo (enviar el reporte al cliente: estado "Listo" / "Por Aprobar").
+     * En la red solo el titular (el contratista en los trabajos de su cuadrilla) o el Admin;
+     * los técnicos de su cuadrilla suben evidencias, pero no entregan. Fuera de la red, como trabajar.
+     */
+    public static function puedeEntregarOrden(?User $user, ?WorkOrder $orden): bool
+    {
+        if (!$user || !$orden) return false;
+        $rol = (int) $user->role_id;
+        if ($rol === 0) return true;
+        $esTitular = Cuadrilla::titularDe($orden) === (int) $user->id;
+        // Técnico de cuadrilla (8/9): solo entrega lo que es suyo, no lo de su contratista
+        if (Cuadrilla::esRolMiembro($rol)) return $esTitular;
+        if (!self::esDeLaRed($orden)) return self::puedeTrabajarOrden($user, $orden);
+        return $rol === 1 || $esTitular;
+    }
+
     public static function puedeVerOrden(?User $user, ?WorkOrder $orden): bool
     {
         if (!$user || !$orden) return false;

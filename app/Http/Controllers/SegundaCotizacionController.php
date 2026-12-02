@@ -256,6 +256,10 @@ class SegundaCotizacionController extends Controller
         if (!TrabajoFinalizadoRed::esDelCliente($user, $orden)) {
             return response()->json(['success' => false, 'message' => 'No tienes acceso a este trabajo.'], 403);
         }
+        // Lo ve su empresa, pero solo el dueño (o un invitado de la propiedad) lo confirma
+        if (!TrabajoFinalizadoRed::puedeConfirmar($user, $orden)) {
+            return response()->json(['success' => false, 'message' => 'Solo el dueño del trabajo puede confirmar el reporte.'], 403);
+        }
         $segunda = SegundaCotizacionRed::aceptada($orden->id);
         if (!$segunda || !$segunda->reporte_enviado_at) {
             return response()->json(['success' => false, 'message' => 'El técnico aún no envía el segundo reporte.'], 422);
@@ -317,6 +321,8 @@ class SegundaCotizacionController extends Controller
             'habilitada' => SegundaCotizacionRed::reporteUnoConfirmado($orden),
             'puede_enviar' => $esTecnico && $this->motivoNoSePuedeEnviar($orden) === null,
             'puede_responder' => $esDueno && $pendiente !== null,
+            // Confirmar el reporte 2: solo el dueño o un invitado (no el resto de su empresa)
+            'puede_confirmar' => $esDueno && request()->user() && TrabajoFinalizadoRed::puedeConfirmar(request()->user(), $orden),
             'precio_primera' => $precioPrimera,
             'total' => round($precioPrimera + (float) ($aceptada->precio ?? 0), 2),
             'aceptada' => $aceptada ? $this->formato($aceptada) : null,

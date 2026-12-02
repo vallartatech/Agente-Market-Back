@@ -140,6 +140,17 @@ class TrabajoFinalizadoRed
             ->where('updated_at', '>=', self::INICIO);
     }
 
+    /**
+     * Confirmar un reporte (el 1 o el de la segunda cotización): solo el dueño de la orden y los
+     * invitados de la propiedad (actúan como dueño). Otros usuarios de su empresa lo ven, pero no lo confirman.
+     */
+    public static function puedeConfirmar(User $user, WorkOrder $orden): bool
+    {
+        $dueno = \App\Http\Controllers\MisClientesController::duenoDeOrden((int) $orden->id);
+        return ($dueno && (int) $dueno === (int) $user->id)
+            || AccesoPropiedad::esInvitado($user, $orden->property_id);
+    }
+
     /** Reporte enviado y aún sin confirmar (los enviados antes de la confirmación cuentan como confirmados). */
     public static function sinConfirmar($orden): bool
     {
@@ -236,8 +247,12 @@ class TrabajoFinalizadoRed
         foreach ($ordenes as $orden) {
             $dato = self::resumen($orden);
             if (!$dato) continue;
-            if (self::sinConfirmar($orden)) $porConfirmar[] = $dato;
-            else $calificar[] = $dato;
+            if (self::sinConfirmar($orden)) {
+                // Solo al dueño (o invitado) se le pide confirmar
+                if (self::puedeConfirmar($user, $orden)) $porConfirmar[] = $dato;
+            } else {
+                $calificar[] = $dato;
+            }
         }
         return ['calificar' => $calificar, 'por_confirmar' => $porConfirmar];
     }

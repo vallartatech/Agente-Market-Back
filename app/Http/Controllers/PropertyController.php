@@ -811,8 +811,11 @@ class PropertyController extends Controller
             $request->validate([
                 'status' => 'required|in:Por Hacer,En Proceso,Por Aprobar,Listo,Rechazado,Cancelado'
             ]);
-            // Solo quien trabaja las órdenes (o su admin) cambia su estado
-            if ($workOrders->contains(fn ($wo) => !\App\Services\AccesoOrden::puedeTrabajarOrden($user, $wo))) {
+            // Solo quien trabaja las órdenes (o su admin) cambia su estado; entregarlas, solo el titular
+            $entrega = in_array($nuevoEstado, ['Por Aprobar', 'Listo'], true);
+            if ($workOrders->contains(fn ($wo) => $entrega
+                ? !\App\Services\AccesoOrden::puedeEntregarOrden($user, $wo)
+                : !\App\Services\AccesoOrden::puedeTrabajarOrden($user, $wo))) {
                 return response()->json(['error' => 'No puedes cambiar el estado de este lote.'], 403);
             }
             foreach ($workOrders as $wo) {
@@ -835,6 +838,11 @@ class PropertyController extends Controller
             // Solo quien hace el trabajo (o su admin) cambia el estado; antes cualquier sesión podía
             if (!\App\Services\AccesoOrden::puedeTrabajarOrden($user, $workOrder)) {
                 return response()->json(['error' => 'No puedes cambiar el estado de este trabajo.'], 403);
+            }
+            // Mercado: el técnico de cuadrilla sube evidencias, pero el reporte lo envía su contratista
+            if (in_array($nuevoEstado, ['Por Aprobar', 'Listo'], true)
+                && !\App\Services\AccesoOrden::puedeEntregarOrden($user, $workOrder)) {
+                return response()->json(['error' => 'El reporte lo envía tu contratista: avísale que ya terminaste.'], 403);
             }
 
             // Un trabajo ya aprobado no regresa a "Por Aprobar" si el técnico vuelve a finalizarlo
