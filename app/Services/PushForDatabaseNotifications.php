@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\User;
-use App\Notifications\TeamCalendarNoticeNotification;
 use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Support\Str;
 
@@ -21,7 +20,6 @@ class PushForDatabaseNotifications
 {
     // Notificaciones que ya envían su propio push (en lote) y no deben duplicarse
     private const SKIP = [
-        TeamCalendarNoticeNotification::class,
     ];
 
     // Títulos para las notificaciones que no guardan uno

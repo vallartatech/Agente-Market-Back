@@ -155,15 +155,16 @@ class CuadrillaSeguridadTest extends TestCase
         $this->assertSame(8, (int) $this->tecnico->fresh()->role_id);
     }
 
-    public function test_el_admin_solo_cambia_roles_de_su_empresa_y_root_de_todos(): void
+    // Agente Market: solo Root cambia roles, y nunca a uno de Agente Solutions (1-3)
+    public function test_solo_root_cambia_roles_y_solo_a_roles_del_mercado(): void
     {
         Sanctum::actingAs($this->admin);
-        $this->putJson("/api/usuarios/u_{$this->tecnico->id}/rol", ['role_id' => 2])->assertForbidden();
-
-        $deSuEmpresa = $this->usuario(3, $this->tenantOtro, 'cliente@agente.mx');
-        $this->putJson("/api/usuarios/u_{$deSuEmpresa->id}/rol", ['role_id' => 2])->assertOk();
+        $this->putJson("/api/usuarios/u_{$this->tecnico->id}/rol", ['role_id' => 6])->assertForbidden();
 
         Sanctum::actingAs($this->root);
+        foreach ([1, 2, 3] as $interno) {
+            $this->putJson("/api/usuarios/u_{$this->tecnico->id}/rol", ['role_id' => $interno])->assertStatus(422);
+        }
         $this->putJson("/api/usuarios/u_{$this->tecnico->id}/rol", ['role_id' => 6])->assertOk();
         $this->assertSame(6, (int) $this->tecnico->fresh()->role_id);
     }

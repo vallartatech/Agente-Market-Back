@@ -18,6 +18,8 @@ return Application::configure(basePath: dirname(__DIR__))
             // Root: solo lectura en el levantamiento de las casas de la Red
             'solo-lectura-red' => \App\Http\Middleware\SoloLecturaRootRed::class,
         ]);
+        // Agente Market: las cuentas de Agente Solutions (roles 1-3) no usan esta API
+        $middleware->appendToGroup('api', \App\Http\Middleware\SoloCuentasMercado::class);
         // Técnicos nuevos de la red: solo "completar perfil" hasta que Admin/Root los apruebe
         $middleware->appendToGroup('api', \App\Http\Middleware\EnsureTecnicoValidado::class);
         // Técnico que quedó sin cuadrilla: solo "unirme a otra cuadrilla" o "pedir ser independiente"

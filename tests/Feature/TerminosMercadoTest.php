@@ -67,9 +67,9 @@ class TerminosMercadoTest extends TestCase
         $this->postJson('/api/mercado/terminos', ['acepto' => true])->assertOk();
     }
 
-    public function test_los_usuarios_internos_no_la_necesitan(): void
+    public function test_root_no_la_necesita(): void
     {
-        Sanctum::actingAs($this->usuario(1));
+        Sanctum::actingAs($this->usuario(0));
         $this->getJson('/api/mercado/terminos')->assertOk()
             ->assertJsonPath('aplica', false)->assertJsonPath('aceptado', true);
     }

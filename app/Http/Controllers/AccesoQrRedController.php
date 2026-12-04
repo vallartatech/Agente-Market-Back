@@ -22,7 +22,6 @@ use Illuminate\Support\Facades\Log;
  *   con el nombre de quien entra.
  * - El técnico asignado ve que hay acceso, pero el detalle (imagen y código) solo cuando marca "Llegué".
  * - Se borra solo al vencer o cuando el trabajo termina o se cancela (App\Services\AccesoQr).
- * Lo interno (Agente Solutions) sigue en AccesoQrController.
  */
 class AccesoQrRedController extends Controller
 {

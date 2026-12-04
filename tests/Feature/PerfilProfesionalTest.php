@@ -260,7 +260,7 @@ class PerfilProfesionalTest extends TestCase
         $tecnico = $this->usuario(6);
         $this->completarPerfil($tecnico);
         $this->postJson('/api/tecnico/perfil-profesional/enviar')->assertOk();
-        Sanctum::actingAs($this->usuario(1));
+        Sanctum::actingAs($this->usuario(0));
         $this->postJson("/api/admin/perfiles-profesionales/{$tecnico->id}/aprobar")->assertOk();
 
         Sanctum::actingAs($tecnico->fresh());
@@ -336,8 +336,8 @@ class PerfilProfesionalTest extends TestCase
     public function test_nadie_cambia_especialidades_ajenas(): void
     {
         // Un usuario sin empresa (sin TenantScope) era el que podía cambiar las de cualquiera
-        $tecnico = $this->usuario(2);
-        Sanctum::actingAs($this->existente);
+        $tecnico = $this->existente;
+        Sanctum::actingAs($this->usuario(4));
         $this->postJson("/api/users/u_{$tecnico->id}/specialties", ['specialties' => ['Plomería']])->assertForbidden();
 
         Sanctum::actingAs($tecnico);

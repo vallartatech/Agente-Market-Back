@@ -185,10 +185,10 @@ class UserController extends Controller
 
         $realId = str_replace('u_', '', $id);
 
-        // Roles asignables: 1 Admin, 2 Técnico Agente, 3 Cliente, 4 Cliente particular, 5 Gestor inmobiliario,
+        // Roles asignables en Agente Market (los 1-3 son de Agente Solutions): 4 Cliente particular, 5 Gestor inmobiliario,
         // 6 Técnico independiente, 7 Contratista, 8 Técnico de cuadrilla, 9 Técnico de cuadrilla con acceso a la red
         $request->validate([
-            'role_id' => 'required|numeric|in:0,1,2,3,4,5,6,7,8,9'
+            'role_id' => 'required|numeric|in:0,4,5,6,7,8,9'
         ]);
 
         // SEGURIDAD: Nadie puede ser ascendido a ROOT desde la interfaz

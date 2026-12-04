@@ -10,12 +10,13 @@ use Illuminate\Support\Facades\Hash;
 
 class AuthController extends Controller
 {
-    /** Roles que un admin de empresa (no ROOT) puede dar de alta desde el panel. */
-    private const ROLES_ALTA_ADMIN = [2, 3, 5, 6, 7, 8];
-    /** Roles que cualquiera puede elegir al registrarse solo (nunca ROOT ni Admin). */
-    private const ROLES_AUTO_REGISTRO = [2, 3, 4, 5, 6, 7, 8];
-    /** Roles que pueden dar de alta usuarios desde el panel. */
-    private const ROLES_QUE_DAN_ALTA = [0, 1, 4, 5, 7];
+    // Agente Market: Root y los roles 4-9. Los roles 1-3 son de Agente Solutions (app interna).
+    /** Roles que Root puede dar de alta desde el panel (el 9 no: es un 8 que pagó el acceso a la red). */
+    private const ROLES_ALTA_ROOT = [4, 5, 6, 7, 8];
+    /** Roles que cualquiera puede elegir al registrarse solo (nunca ROOT). */
+    private const ROLES_AUTO_REGISTRO = [4, 5, 6, 7, 8];
+    /** Roles que pueden dar de alta usuarios desde el panel: Root y el contratista (su cuadrilla). */
+    private const ROLES_QUE_DAN_ALTA = [0, 7];
 
     /**
      * Alta de usuarios desde el panel (sin captcha): requiere sesión y un rol de administración.
@@ -28,12 +29,7 @@ class AuthController extends Controller
             return response()->json(['message' => 'No tienes permiso para dar de alta usuarios.'], 403);
         }
         $esContratista = (int) $admin->role_id === \App\Services\Cuadrilla::ROL_CONTRATISTA;
-        $permitidos = match (true) {
-            (int) $admin->role_id === 0 => [1, 2, 3, 4, 5, 6, 7, 8],
-            // El 9 no se da de alta: es un 8 que pagó el acceso a la red (lo cambia Root)
-            $esContratista => [\App\Services\Cuadrilla::ROL_CUADRILLA],
-            default => self::ROLES_ALTA_ADMIN,
-        };
+        $permitidos = $esContratista ? [\App\Services\Cuadrilla::ROL_CUADRILLA] : self::ROLES_ALTA_ROOT;
         if (!in_array((int) $request->input('role_id'), $permitidos, true)) {
             return response()->json([
                 'message' => $esContratista ? 'Solo puedes agregar técnicos a tu cuadrilla.' : 'No puedes crear usuarios con ese rol.',
@@ -111,13 +107,7 @@ class AuthController extends Controller
 
         // reCAPTCHA obligatorio en todo registro público (sin tokens de bypass); Google o Apple ya lo sustituyen
         if (!$porAdmin && !$sinCaptchaLocal && !$conSocial) {
-            $recaptchaResponse = \Illuminate\Support\Facades\Http::asForm()->post('https://www.google.com/recaptcha/api/siteverify', [
-                'secret' => env('RECAPTCHA_SECRET_KEY', '6LccVsstAAAAAIhyLM4y25IaCF2bC8YgzWBonbFR'),
-                'response' => $request->captcha_token,
-            ]);
-
-            $recaptchaData = $recaptchaResponse->json();
-            if (empty($recaptchaData['success'])) {
+            if (!\App\Services\Recaptcha::valido($request->captcha_token, $request->ip())) {
                 return response()->json([
                     'errors' => ['captcha' => ['La validación del reCAPTCHA ha fallado. Por favor recarga la página e intenta de nuevo.']]
                 ], 422);
@@ -567,6 +557,10 @@ class AuthController extends Controller
             return response()->json([
                 'message' => 'Credenciales incorrectas. Verifica tus datos y contraseña.'
             ], 401);
+        }
+        // Cuenta de Agente Solutions (roles 1-3): no entra al Mercado
+        if (!\App\Http\Middleware\SoloCuentasMercado::esDelMercado($user)) {
+            return response()->json(['error' => \App\Http\Middleware\SoloCuentasMercado::MENSAJE], 403);
         }
 
         /*

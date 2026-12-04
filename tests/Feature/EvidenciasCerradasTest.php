@@ -114,61 +114,6 @@ class EvidenciasCerradasTest extends TestCase
         return [$orden, $reporte];
     }
 
-    public function test_el_tecnico_edita_mientras_el_trabajo_sigue_en_proceso(): void
-    {
-        [, $reporte] = $this->trabajoConEvidencia('En proceso');
-        Sanctum::actingAs($this->usuario(2));
-
-        $this->deleteJson("/api/reportes/{$reporte}")->assertOk();
-    }
-
-    public function test_al_enviarlo_a_aprobacion_el_tecnico_ya_no_puede_tocar_evidencias(): void
-    {
-        [$orden, $reporte] = $this->trabajoConEvidencia('Por Aprobar');
-        Sanctum::actingAs($this->usuario(2));
-
-        $this->deleteJson("/api/reportes/{$reporte}")->assertForbidden();
-        $this->putJson("/api/reportes/{$reporte}", ['description' => 'Cambio'])->assertForbidden();
-        $this->post("/api/servicios/work_order-{$orden}/reportes", [
-            'description' => '[DURANTE] Nueva',
-            'image' => UploadedFile::fake()->image('foto.jpg'),
-        ], ['Accept' => 'application/json'])->assertForbidden();
-
-        $this->assertDatabaseHas('work_reports', ['id' => $reporte, 'description' => '[ANTES] Foto']);
-    }
-
-    public function test_el_admin_corrige_antes_de_validar(): void
-    {
-        [, $reporte] = $this->trabajoConEvidencia('Por Aprobar');
-        Sanctum::actingAs($this->usuario(1));
-
-        $this->putJson("/api/reportes/{$reporte}", ['description' => '[ANTES] Corregida'])->assertOk();
-        $this->assertDatabaseHas('work_reports', ['id' => $reporte, 'description' => '[ANTES] Corregida']);
-    }
-
-    public function test_validado_nadie_lo_modifica(): void
-    {
-        foreach (['Listo', 'Finalizado'] as $estado) {
-            [, $reporte] = $this->trabajoConEvidencia($estado);
-            foreach ([0, 1, 2] as $rol) {
-                Sanctum::actingAs($this->usuario($rol));
-                $this->deleteJson("/api/reportes/{$reporte}")->assertForbidden();
-            }
-        }
-    }
-
-    public function test_otra_empresa_no_toca_las_evidencias(): void
-    {
-        [$orden, $reporte] = $this->trabajoConEvidencia('En proceso');
-        Sanctum::actingAs($this->usuario(2, 99));
-
-        $this->getJson("/api/servicios/work_order-{$orden}/reportes")->assertForbidden();
-        $this->deleteJson("/api/reportes/{$reporte}")->assertForbidden();
-        $this->putJson("/api/work-orders/{$orden}/status", ['status' => 'Cancelado'])->assertForbidden();
-        $this->assertDatabaseHas('work_reports', ['id' => $reporte]);
-        $this->assertSame('En proceso', DB::table('work_orders')->where('id', $orden)->value('status'));
-    }
-
     /** Orden de la red con su técnico titular (cotización aceptada). @return array{0:int,1:int,2:User} */
     private function trabajoDeLaRed(string $estado): array
     {
