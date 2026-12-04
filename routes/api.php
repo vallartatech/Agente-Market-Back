@@ -27,7 +27,6 @@ use App\Http\Controllers\TenantController;
 use App\Http\Controllers\SpecialtyController;
 use App\Http\Controllers\PropertyManagerController;
 use App\Http\Controllers\TechnicianReviewController;
-use App\Http\Controllers\AccesoQrController;
 
 // ========================================================
 // 🟢 ZONA PÚBLICA (Sin Token - Cualquiera puede entrar)
@@ -701,7 +700,6 @@ Route::get('/mercado-trabajos', function (\Illuminate\Http\Request $request) {
     }
 });
 
-
 // Registro Privado (Exclusivo para el Admin)
 Route::post('/registro-usuario', [AuthController::class, 'registro']);
 
@@ -816,7 +814,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
 
     // --- GESTIÓN DE AUTÓNOMOS Y MULTI-TENANT ---
-    Route::post('/tenants/request-membership', [TenantController::class, 'requestMembership']);
     Route::get('/tenants/my-membership-status', [TenantController::class, 'myMembershipStatus']);
     Route::get('/tenant/subscription-status', [TenantController::class, 'getSubscriptionStatus']);
     Route::get('/tenants/pending-memberships', [TenantController::class, 'pendingMemberships']);
@@ -990,10 +987,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/properties/{id}/finalize-survey', [PropertyController::class, 'finalizeSurvey']);
 
     // --- EQUIPO DE TRABAJO DEL LEVANTAMIENTO (solo admins administran y finalizan) ---
-    Route::get('/propiedades/{id}/equipo-levantamiento', [\App\Http\Controllers\SurveyTeamController::class, 'show']);
-    Route::post('/propiedades/{id}/equipo-levantamiento', [\App\Http\Controllers\SurveyTeamController::class, 'add']);
-    Route::delete('/propiedades/{id}/equipo-levantamiento/{technicianId}', [\App\Http\Controllers\SurveyTeamController::class, 'remove']);
-    Route::post('/propiedades/{id}/equipo-levantamiento/finalizar', [\App\Http\Controllers\SurveyTeamController::class, 'finalize']);
 
     // --- COMPARTIR PROPIEDAD (HERENCIA) ---
     Route::post('/propiedades/{id}/share', [PropertyController::class, 'shareProperty']);
@@ -1096,7 +1089,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // --- SERVICIOS Y LEVANTAMIENTOS ---
     Route::get('/servicios', [ServiceController::class, 'index']);
-    Route::post('/servicios', [ServiceController::class, 'store']);
     Route::get('/servicios/{id}', [ServiceController::class, 'show']);
     Route::put('/servicios/{id}', [ServiceController::class, 'update']);
     Route::put('/servicios/{id}/asignar', [ServiceController::class, 'assignTechnician']);
@@ -1109,14 +1101,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/reportes/{id}', [ServiceController::class, 'deleteReport']);
     Route::post('/servicios/{id}/final-report', [ServiceController::class, 'storeFinalReport']);
     Route::get('/servicios/{id}/final-report', [ServiceController::class, 'getFinalReport']);
-    Route::get('/servicios/{id}/final-report/versions', [ServiceController::class, 'getFinalReportVersions']);
-    Route::get('/report-logos', [\App\Http\Controllers\ReportLogoController::class, 'index']);
-    Route::post('/report-logos', [\App\Http\Controllers\ReportLogoController::class, 'store']);
-    Route::delete('/report-logos/{id}', [\App\Http\Controllers\ReportLogoController::class, 'destroy']);
-    Route::get('/report-footers', [\App\Http\Controllers\ReportFooterController::class, 'index']);
-    Route::post('/report-footers', [\App\Http\Controllers\ReportFooterController::class, 'store']);
-    Route::delete('/report-footers/{id}', [\App\Http\Controllers\ReportFooterController::class, 'destroy']);
-    Route::post('/services/assign', [ServiceController::class, 'store']);
 
     // --- CHECKLIST TEMPLATES ---
     Route::get('/checklist-templates', [\App\Http\Controllers\ChecklistTemplateController::class, 'index']);
@@ -1125,21 +1109,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/servicios/{id}/solicitar-reprogramacion', [ServiceController::class, 'solicitarReprogramacion']);
     Route::post('/servicios/{id}/solicitar-segunda-visita', [ServiceController::class, 'solicitarSegundaVisita']);
     Route::post('/servicios/{id}/responder-segunda-visita', [ServiceController::class, 'responderSegundaVisita']);
-    Route::post('/servicios/{id}/admin-programar-segunda-visita', [ServiceController::class, 'adminProgramarSegundaVisita']);
 
     Route::get('/tecnico/{id}/servicios', [ServiceController::class, 'getTecnicoServicios']);
     Route::get('/tecnico/{idTecnico}/propiedad/{idPropiedad}/servicios', [ServiceController::class, 'getServicesByProperty']);
 
     // --- EVENTOS DEL CALENDARIO Y CUMPLEAÑOS ---
-    Route::get('/calendar/events', [\App\Http\Controllers\CalendarEventController::class, 'index']);
-    Route::get('/calendar/birthdays', [\App\Http\Controllers\CalendarEventController::class, 'getBirthdays']);
-    Route::get('/calendar/labels', [\App\Http\Controllers\CalendarEventController::class, 'labels']);
-    Route::get('/calendar/team', [\App\Http\Controllers\CalendarEventController::class, 'team']);
-    Route::post('/calendar/events', [\App\Http\Controllers\CalendarEventController::class, 'store']);
-    Route::put('/calendar/events/{id}', [\App\Http\Controllers\CalendarEventController::class, 'update']);
-    Route::delete('/calendar/events/{id}', [\App\Http\Controllers\CalendarEventController::class, 'destroy']);
-    Route::post('/calendar/events/{id}/complete', [\App\Http\Controllers\CalendarEventController::class, 'complete']);
-    Route::post('/calendar/events/{id}/remind', [\App\Http\Controllers\CalendarEventController::class, 'remind']);
 
     // Comprobantes de gastos (Agente Solutions / Mantenere)
     // Mis técnicos (cliente particular): historial, favoritos y bloqueos
@@ -1184,44 +1158,15 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/mis-clientes', [\App\Http\Controllers\MisClientesController::class, 'index']);
     Route::put('/mis-clientes/{clienteId}', [\App\Http\Controllers\MisClientesController::class, 'marcar'])->whereNumber('clienteId');
 
-    // Chat interno del equipo
-    Route::get('/chats', [\App\Http\Controllers\ChatController::class, 'index']);
-    Route::get('/chats/no-leidos', [\App\Http\Controllers\ChatController::class, 'noLeidos']);
-    Route::get('/chats/contactos', [\App\Http\Controllers\ChatController::class, 'contactos']);
-    Route::post('/chats', [\App\Http\Controllers\ChatController::class, 'store']);
-    Route::get('/chats/stickers', [\App\Http\Controllers\ChatController::class, 'stickers']);
-    Route::post('/chats/stickers', [\App\Http\Controllers\ChatController::class, 'crearSticker']);
-    Route::post('/chats/stickers/guardar', [\App\Http\Controllers\ChatController::class, 'guardarSticker']);
-    Route::delete('/chats/stickers/{stickerId}', [\App\Http\Controllers\ChatController::class, 'borrarSticker'])->whereNumber('stickerId');
-    Route::get('/chats/preferencias', [\App\Http\Controllers\ChatController::class, 'preferencias']);
-    Route::post('/chats/fondo', [\App\Http\Controllers\ChatController::class, 'cambiarFondo']);
-    Route::get('/chats/{id}/mensajes', [\App\Http\Controllers\ChatController::class, 'mensajes'])->whereNumber('id');
-    Route::post('/chats/{id}/mensajes', [\App\Http\Controllers\ChatController::class, 'enviar'])->whereNumber('id');
-    Route::delete('/chats/{id}/mensajes/{mensajeId}', [\App\Http\Controllers\ChatController::class, 'eliminarMensaje'])->whereNumber(['id', 'mensajeId']);
-    Route::post('/chats/{id}/participantes', [\App\Http\Controllers\ChatController::class, 'agregar'])->whereNumber('id');
-    Route::delete('/chats/{id}/participantes/{userId}', [\App\Http\Controllers\ChatController::class, 'quitar'])->whereNumber(['id', 'userId']);
-    Route::put('/chats/{id}', [\App\Http\Controllers\ChatController::class, 'renombrar'])->whereNumber('id');
-    Route::delete('/chats/{id}', [\App\Http\Controllers\ChatController::class, 'eliminarChat'])->whereNumber('id');
-
-    Route::get('/comprobantes/estado', [\App\Http\Controllers\ExpenseReceiptController::class, 'status']);
-    Route::get('/comprobantes', [\App\Http\Controllers\ExpenseReceiptController::class, 'index']);
-    Route::post('/comprobantes', [\App\Http\Controllers\ExpenseReceiptController::class, 'store']);
-    Route::post('/comprobantes/{id}/confirmar', [\App\Http\Controllers\ExpenseReceiptController::class, 'confirm']);
-    Route::delete('/comprobantes/{id}', [\App\Http\Controllers\ExpenseReceiptController::class, 'destroy']);
-
     // --- UBICACIÓN EN VIVO DEL EQUIPO (con consentimiento; mapa solo para can_view_live_map) ---
     Route::get('/ubicacion/estado', [\App\Http\Controllers\LiveLocationController::class, 'status']);
     Route::post('/ubicacion/consentimiento', [\App\Http\Controllers\LiveLocationController::class, 'consent']);
     Route::post('/ubicacion/pausa', [\App\Http\Controllers\LiveLocationController::class, 'pause']);
     Route::post('/ubicacion', [\App\Http\Controllers\LiveLocationController::class, 'store']);
-    Route::get('/mapa-equipo', [\App\Http\Controllers\LiveLocationController::class, 'team']);
-    Route::get('/mapa-equipo/{userId}/recorrido', [\App\Http\Controllers\LiveLocationController::class, 'route']);
-    Route::put('/usuarios/{userId}/permiso-mapa', [\App\Http\Controllers\LiveLocationController::class, 'setViewer']);
 
     // --- RASTREO GPS Y CONFIRMACIÓN DE LLEGADA ---
     Route::post('/technician/update-location', [ServiceController::class, 'updateTechnicianLocation']);
     Route::post('/work-orders/{id}/confirm-arrival', [ServiceController::class, 'confirmArrival']);
-    Route::get('/root/technicians-live-map', [ServiceController::class, 'getRootTechniciansLiveMap']);
 
     Route::post('/propiedades/servicios', [PropertyController::class, 'storeWorkOrder']);
     Route::get('/propiedades/{id}/work-orders', [PropertyController::class, 'getWorkOrders']);
@@ -1234,34 +1179,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/work-orders/{id}/carrito/finalizar', [\App\Http\Controllers\CarritoCotizacionController::class, 'finalizar'])->whereNumber('id');
 
     // --- QR DE ACCESO A LA PROPIEDAD (tipo: work_order | servicio) ---
-    // Ver: Root/Admin siempre; Técnico asignado solo tras confirmar llegada. Subir/eliminar: Root/Admin.
-    Route::get('/trabajos/{tipo}/{id}/acceso-qr', [AccesoQrController::class, 'index'])
-        ->where(['tipo' => 'work_order|servicio', 'id' => '[0-9]+']);
-    Route::get('/trabajos/{tipo}/{id}/acceso-qr/{slot}/imagen', [AccesoQrController::class, 'imagen'])
-        ->where(['tipo' => 'work_order|servicio', 'id' => '[0-9]+', 'slot' => '[12]']);
-    Route::post('/trabajos/{tipo}/{id}/acceso-qr', [AccesoQrController::class, 'store'])
-        ->where(['tipo' => 'work_order|servicio', 'id' => '[0-9]+'])->middleware('role:0,1');
-    Route::delete('/trabajos/{tipo}/{id}/acceso-qr/{slot}', [AccesoQrController::class, 'destroy'])
-        ->where(['tipo' => 'work_order|servicio', 'id' => '[0-9]+', 'slot' => '[12]'])->middleware('role:0,1');
-    Route::get('/mantenimiento/propiedades', [\App\Http\Controllers\MaintenanceController::class, 'propiedades']);
-    Route::get('/mantenimiento/equipos', [\App\Http\Controllers\MaintenanceController::class, 'equipos']);
-    Route::post('/mantenimiento/equipos', [\App\Http\Controllers\MaintenanceController::class, 'agregar']);
-    Route::post('/mantenimiento/programar', [\App\Http\Controllers\MaintenanceController::class, 'programarVarios']);
-    Route::post('/mantenimiento/realizado', [\App\Http\Controllers\MaintenanceController::class, 'realizado']);
-    Route::put('/mantenimiento/equipos/{id}', [\App\Http\Controllers\MaintenanceController::class, 'actualizar']);
-    Route::get('/properties/{id}/mantenimiento', [\App\Http\Controllers\MaintenanceController::class, 'dePropiedad']);
-    Route::get('/properties/{id}/elementos', [\App\Http\Controllers\MaintenanceController::class, 'elementosDePropiedad']);
-    Route::delete('/mantenimiento/equipos/{id}', [\App\Http\Controllers\MaintenanceController::class, 'baja']);
-    Route::get('/mantenimiento/visitas', [\App\Http\Controllers\MaintenanceController::class, 'visitas']);
-    Route::post('/mantenimiento/visitas/{id}/omitir', [\App\Http\Controllers\MaintenanceController::class, 'omitir']);
-    Route::post('/mantenimiento/visitas/{id}/convertir', [\App\Http\Controllers\MaintenanceController::class, 'convertir']);
     // Validación de trabajos terminados (validador fijo + alerta del menú)
     Route::get('/validacion/pendientes', [\App\Http\Controllers\WorkValidationController::class, 'pendientes']);
     Route::put('/usuarios/{userId}/validador', [\App\Http\Controllers\WorkValidationController::class, 'setValidador']);
     Route::put('/mi-mascota-alerta', [\App\Http\Controllers\WorkValidationController::class, 'setMascota']);
     Route::put('/work-orders/{id}/assign', [PropertyController::class, 'assignWorkOrder']);
     Route::put('/work-orders/batch/{batchId}/assign', [PropertyController::class, 'assignBatchWorkOrders']);
-    Route::get('/work-orders/global-stats', [PropertyController::class, 'getGlobalServiceStats']);
 
     // --- GESTIÓN DE ZONAS (NIVEL 3 y 4) ---
     // Las altas, cambios y bajas pasan por 'solo-lectura-red': el Root solo consulta el
@@ -1323,8 +1246,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/cotizaciones/{id}/solicitar-efectivo', [QuoteController::class, 'solicitarEfectivo']);
     Route::post('/cotizaciones/{id}/confirmar-efectivo', [QuoteController::class, 'confirmarEfectivo']);
     Route::post('/cotizaciones/{id}/confirmar-efectivo-restante', [QuoteController::class, 'confirmarEfectivoRestante']);
-
-
 
     //Solicitar servicios
     Route::post('/work-orders/cliente', function (Request $request) {

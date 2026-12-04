@@ -45,7 +45,7 @@ class DatosBancariosTest extends TestCase
 
     public function test_sin_configurar_devuelve_banorte_por_defecto(): void
     {
-        Sanctum::actingAs($this->usuario(3));
+        Sanctum::actingAs($this->usuario(4));
 
         $this->getJson('/api/ui/settings/bank-info')
             ->assertOk()
@@ -59,14 +59,14 @@ class DatosBancariosTest extends TestCase
         $this->getJson('/api/ui/settings/bank-info')->assertUnauthorized();
     }
 
-    public function test_admin_los_edita_y_todos_ven_el_cambio(): void
+    public function test_root_los_edita_y_todos_ven_el_cambio(): void
     {
-        Sanctum::actingAs($this->usuario(1));
+        Sanctum::actingAs($this->usuario(0));
         $this->postJson('/api/ui/settings/bank-info', [
             'banco' => 'BBVA', 'titular' => 'Agente Solutions', 'cuenta' => '0123 456789', 'clabe' => '012180001234567891',
         ])->assertOk()->assertJsonPath('data.cuenta', '0123456789');
 
-        Sanctum::actingAs($this->usuario(3));
+        Sanctum::actingAs($this->usuario(4));
         $this->getJson('/api/ui/settings/bank-info')
             ->assertJsonPath('data.banco', 'BBVA')
             ->assertJsonPath('data.clabe', '012180001234567891');
@@ -74,7 +74,7 @@ class DatosBancariosTest extends TestCase
 
     public function test_cliente_y_tecnico_no_pueden_editar(): void
     {
-        foreach ([2, 3, 5] as $rol) {
+        foreach ([4, 5, 6] as $rol) {
             Sanctum::actingAs($this->usuario($rol));
             $this->postJson('/api/ui/settings/bank-info', ['banco' => 'X', 'clabe' => '012180001234567891'])
                 ->assertForbidden();
