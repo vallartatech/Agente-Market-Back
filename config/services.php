@@ -57,6 +57,10 @@ return [
         // Preguntas por usuario al día
         'limite_diario' => (int) env('ASISTENTE_LIMITE_DIARIO', 40),
     ],
+'recaptcha' => [
+        // Llave secreta de Google reCAPTCHA (la del sitio va en VITE_RECAPTCHA_SITE_KEY del frontend)
+        'secret' => env('RECAPTCHA_SECRET_KEY'),
+    ],
 'google' => [
         // OAuth Client ID (tipo "Aplicación web") de Google Cloud; el mismo que VITE_GOOGLE_CLIENT_ID del frontend
         'client_id' => env('GOOGLE_CLIENT_ID'),

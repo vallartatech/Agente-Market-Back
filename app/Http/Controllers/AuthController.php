@@ -107,13 +107,7 @@ class AuthController extends Controller
 
         // reCAPTCHA obligatorio en todo registro público (sin tokens de bypass); Google o Apple ya lo sustituyen
         if (!$porAdmin && !$sinCaptchaLocal && !$conSocial) {
-            $recaptchaResponse = \Illuminate\Support\Facades\Http::asForm()->post('https://www.google.com/recaptcha/api/siteverify', [
-                'secret' => env('RECAPTCHA_SECRET_KEY', '6LccVsstAAAAAIhyLM4y25IaCF2bC8YgzWBonbFR'),
-                'response' => $request->captcha_token,
-            ]);
-
-            $recaptchaData = $recaptchaResponse->json();
-            if (empty($recaptchaData['success'])) {
+            if (!\App\Services\Recaptcha::valido($request->captcha_token, $request->ip())) {
                 return response()->json([
                     'errors' => ['captcha' => ['La validación del reCAPTCHA ha fallado. Por favor recarga la página e intenta de nuevo.']]
                 ], 422);
