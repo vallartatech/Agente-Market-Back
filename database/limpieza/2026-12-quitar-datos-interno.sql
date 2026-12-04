@@ -37,7 +37,7 @@ DROP TABLE IF EXISTS _limpia_tenants_market, _limpia_usuarios, _limpia_tenants, 
 CREATE TABLE _limpia_usuarios (id BIGINT UNSIGNED PRIMARY KEY)
   SELECT id FROM users WHERE @es_market AND role_id IN (1, 2, 3);
 
-CREATE TABLE _limpia_correos (email VARCHAR(255) PRIMARY KEY)
+CREATE TABLE _limpia_correos (email VARCHAR(255) COLLATE utf8mb4_unicode_ci PRIMARY KEY)  -- misma intercalación que users.email
   SELECT DISTINCT u.email FROM users u JOIN _limpia_usuarios l ON l.id = u.id WHERE u.email IS NOT NULL;
 
 -- Cuentas y empresas que SÍ son del Market (todo lo demás se va)
