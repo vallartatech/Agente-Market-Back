@@ -17,28 +17,23 @@ use Illuminate\Support\Facades\Schema;
  *  - Root (0): todo.
  *  - Quien hace el trabajo: el técnico asignado, el titular de la cotización aceptada de la red
  *    o un técnico de su equipo (work_order_technician). En servicios: assigned_to.
- *  - Agente Solutions: Admin (1) y Técnico Agente (2) de la misma empresa que la orden.
- *  - Agente Market: el Admin (1) supervisa toda la red (igual que puedeResponderPorDueno).
  * Ver: además de lo anterior, el dueño de la orden y sus invitados, y lo que el usuario
  *  ya ve por su empresa (TenantScope, que incluye las propiedades que le compartieron).
  */
 final class AccesoOrden
 {
-    private const ROLES_INTERNOS_QUE_TRABAJAN = [1, 2];
-
     private static function mismaEmpresa(User $user, $tenantId): bool
     {
         return $user->tenant_id !== null && $tenantId !== null && (int) $user->tenant_id === (int) $tenantId;
     }
 
     /**
-     * Ver por ser de la misma empresa. El tenant 1 es el general: ahí solo cuentan los roles
-     * internos (1-3); un usuario de la red con tenant 1 no ve las órdenes de los demás.
+     * Ver por ser de la misma empresa. El tenant 1 es el general (venía de Agente Solutions):
+     * un usuario del Mercado con tenant 1 no ve las órdenes de los demás.
      */
     private static function veComoEmpresa(User $user, $tenantId): bool
     {
-        if (!self::mismaEmpresa($user, $tenantId)) return false;
-        return (int) $tenantId !== 1 || in_array((int) $user->role_id, [1, 2, 3], true);
+        return self::mismaEmpresa($user, $tenantId) && (int) $tenantId !== 1;
     }
 
     /** Técnico de la cotización aceptada de la red, o null (sin la tabla, en pruebas viejas, no hay). */
@@ -76,17 +71,12 @@ final class AccesoOrden
         if (!$user || !$orden) return false;
         $rol = (int) $user->role_id;
         if ($rol === 0) return true;
-        if (self::esDelTrabajo($user, $orden)) return true;
-
-        if (self::esDeLaRed($orden)) {
-            return $rol === 1;
-        }
-        return in_array($rol, self::ROLES_INTERNOS_QUE_TRABAJAN, true) && self::mismaEmpresa($user, $orden->tenant_id);
+        return self::esDelTrabajo($user, $orden);
     }
 
     /**
      * Entregar el trabajo (enviar el reporte al cliente: estado "Listo" / "Por Aprobar").
-     * En la red solo el titular (el contratista en los trabajos de su cuadrilla) o el Admin;
+     * En la red solo el titular (el contratista en los trabajos de su cuadrilla) o Root;
      * los técnicos de su cuadrilla suben evidencias, pero no entregan. Fuera de la red, como trabajar.
      */
     public static function puedeEntregarOrden(?User $user, ?WorkOrder $orden): bool
@@ -98,7 +88,7 @@ final class AccesoOrden
         // Técnico de cuadrilla (8/9): solo entrega lo que es suyo, no lo de su contratista
         if (Cuadrilla::esRolMiembro($rol)) return $esTitular;
         if (!self::esDeLaRed($orden)) return self::puedeTrabajarOrden($user, $orden);
-        return $rol === 1 || $esTitular;
+        return $esTitular;
     }
 
     public static function puedeVerOrden(?User $user, ?WorkOrder $orden): bool
@@ -115,8 +105,7 @@ final class AccesoOrden
         if (!$user || !$servicio) return false;
         $rol = (int) $user->role_id;
         if ($rol === 0) return true;
-        if ((int) $servicio->assigned_to === (int) $user->id) return true;
-        return in_array($rol, self::ROLES_INTERNOS_QUE_TRABAJAN, true) && self::mismaEmpresa($user, $servicio->tenant_id);
+        return (int) $servicio->assigned_to === (int) $user->id;
     }
 
     public static function puedeVerServicio(?User $user, ?Service $servicio): bool

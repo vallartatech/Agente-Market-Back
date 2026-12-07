@@ -31,18 +31,15 @@ class UserAccountDeletedNotification extends Notification
     public function toArray($notifiable)
     {
         $roleNombre = match((int)$this->user->role_id) {
-            1 => 'Administrador',
-            2 => 'Técnico',
-            3 => 'Cliente',
-            4 => 'Cliente de la red',
-            5 => 'Agente inmobiliario',
-            6 => 'Técnico de la red',
-            7 => 'Encargado de cuadrilla',
+            4 => 'Cliente del Mercado',
+            6 => 'Técnico independiente',
+            7 => 'Contratista',
             8 => 'Técnico de cuadrilla',
+            9 => 'Técnico de cuadrilla con Mercado',
             default => 'Usuario'
         };
 
-        $urlDestino = ((int)$this->user->role_id === 2) ? '/vista-tecnicos' : '/usuarios';
+        $urlDestino = '/usuarios';
         $dias = CuentaEliminacion::DIAS_GRACIA;
 
         $mensaje = "El {$roleNombre} {$this->user->name} ({$this->user->email}) pidió eliminar su cuenta. "

@@ -429,7 +429,7 @@ class MercadoPagoController extends Controller
                             $quote->save();
 
                             // Notificar al Admin
-                            $admin = User::where('role_id', 1)->first();
+                            $admin = User::where('role_id', 0)->first();
                             if ($admin) {
                                 $admin->notify(new MercadoPagoPaymentReceived($quote));
                             }
@@ -531,7 +531,7 @@ class MercadoPagoController extends Controller
                 $quote->save();
 
                 // Notificar a los Administradores (rol 0 o 1)
-                $admins = User::whereIn('role_id', [0, 1])->get();
+                $admins = User::where('role_id', 0)->get();
                 foreach ($admins as $adm) {
                     $adm->notify(new MercadoPagoPaymentReceived($quote));
                 }

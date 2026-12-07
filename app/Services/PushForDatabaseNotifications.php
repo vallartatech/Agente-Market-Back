@@ -24,8 +24,6 @@ class PushForDatabaseNotifications
 
     // Títulos para las notificaciones que no guardan uno
     private const DEFAULT_TITLES = [
-        \App\Notifications\TechnicianQuoteSubmitted::class => 'Nueva cotización de técnico',
-        \App\Notifications\TechnicianQuoteUpdated::class => 'Cotización actualizada',
     ];
 
     public function handle(NotificationSent $event): void

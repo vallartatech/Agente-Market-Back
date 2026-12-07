@@ -8,7 +8,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Restringe una ruta a ciertos role_id.
- * Uso: ->middleware('role:0,1')
+ * Uso: ->middleware('role:0')
  */
 class EnsureUserHasRole
 {

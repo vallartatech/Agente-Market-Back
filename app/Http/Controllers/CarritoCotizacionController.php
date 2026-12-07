@@ -19,7 +19,7 @@ class CarritoCotizacionController extends Controller
 
     private function esAdmin(Request $request): bool
     {
-        return in_array((int) optional($request->user())->role_id, [0, 1], true);
+        return (int) optional($request->user())->role_id === 0;
     }
 
     // La orden con el filtro de empresa del usuario (TenantScoped)

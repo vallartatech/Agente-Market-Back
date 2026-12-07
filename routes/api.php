@@ -25,7 +25,6 @@ use App\Models\WorkOrder;
 use App\Http\Controllers\MercadoPagoController;
 use App\Http\Controllers\TenantController;
 use App\Http\Controllers\SpecialtyController;
-use App\Http\Controllers\PropertyManagerController;
 use App\Http\Controllers\TechnicianReviewController;
 
 // ========================================================
@@ -86,7 +85,7 @@ Route::middleware('auth:sanctum')->post('/technician-reviews', function (\Illumi
             return response()->json(['status' => 'error', 'message' => 'Trabajo no encontrado.'], 404);
         }
         $esCliente = \App\Services\TrabajoFinalizadoRed::esDelCliente($authUser, $wo)
-            || (!in_array((int) $authUser->role_id, [0, 1], true)
+            || ((int) $authUser->role_id !== 0
                 && \App\Http\Controllers\AjusteCotizacionController::puedeResponderPorDueno($authUser, $wo));
         // El técnico calificado atendió (o canceló) este trabajo
         $atendio = (int) $wo->tecnico_id === $technicianId
@@ -212,14 +211,14 @@ Route::get('/mercado-trabajos', function (\Illuminate\Http\Request $request) {
             ->withCount('networkQuotes')
             ->where('publish_network', 1);
 
-        // Si se pide filtrar solo los del usuario autónomo o cliente (role_id 3, 4, 5, 7) con only_mine
+        // Si se pide filtrar solo los del cliente o contratista (role_id 4, 7) con only_mine
         if ($request->boolean('only_mine')) {
             // con_terminados=1 (Mercado del cliente): también los terminados, para ver el reporte, confirmarlo y la cotización final
             $query->whereIn('status', array_merge(
                 ['Por Hacer', 'Asignado', 'En Progreso', 'Cancelado_Tecnico', 'Cancelado_Cliente'],
                 $request->boolean('con_terminados') ? ['Listo', 'Por Aprobar', 'Finalizado', 'Terminado', 'Completado'] : []
             ));
-            if ($authUser && !in_array((int)$authUser->role_id, [0, 1])) { // SuperAdmin / Root puede ver todos
+            if ($authUser && (int)$authUser->role_id !== 0) { // Root puede ver todos
                 $query->where(function ($q) use ($authUser) {
                     // Dueño por user_id o correo. Antes también por "nombre parecido" al primer nombre del usuario,
                     // y un "Jorge" veía los trabajos de cualquier otro cliente llamado Jorge.
@@ -290,7 +289,7 @@ Route::get('/mercado-trabajos', function (\Illuminate\Http\Request $request) {
             \App\Services\HorarioMercado::excluirNoLlegados($query, $authUser?->id);
 
             // Solicitud dirigida a un técnico favorito: solo la ve ese técnico (y Root/Admin)
-            if (!$authUser || !in_array((int) $authUser->role_id, [0, 1], true)) {
+            if (!$authUser || (int) $authUser->role_id !== 0) {
                 $query->where(function ($q) use ($authUser) {
                     $q->whereNull('tecnico_dirigido_id');
                     if ($authUser) $q->orWhere('tecnico_dirigido_id', $authUser->id);
@@ -368,7 +367,7 @@ Route::get('/mercado-trabajos', function (\Illuminate\Http\Request $request) {
                 if (empty($ownerName) || strtolower($ownerName) === 'cliente de prueba') {
                     $user = \App\Models\User::withoutGlobalScopes()
                         ->where('tenant_id', $ownerTenantId)
-                        ->whereIn('role_id', [3, 4, 5])
+                        ->whereIn('role_id', [4])
                         ->first();
                     if ($user) {
                         $ownerName = trim("{$user->first_name} {$user->last_name}") ?: $user->name;
@@ -497,7 +496,7 @@ Route::get('/mercado-trabajos', function (\Illuminate\Http\Request $request) {
 
             $isMine = false;
             if ($authUser) {
-                if (in_array((int)$authUser->role_id, [0, 1])) {
+                if ((int)$authUser->role_id === 0) {
                     $isMine = true;
                 } elseif (\App\Services\AccesoPropiedad::esInvitado($authUser, $job->property_id)) {
                     // Propiedad compartida: el invitado la ve como suya
@@ -773,18 +772,18 @@ Route::prefix('ui/settings')->group(function () {
     Route::get('/login-settings', [AppSettingController::class, 'getLoginSettings']);
     Route::get('/sidebar-links', [AppSettingController::class, 'getSidebarLinks']);
 
-    // Escritura: solo usuarios autenticados con rol Root (0), Admin (1) o Gestor Inmobiliario (5)
+    // Escritura: solo Root (0)
     Route::middleware('auth:sanctum')->group(function () {
-        Route::post('/login-background/image', [AppSettingController::class, 'updateLoginBackground'])->middleware('role:0,1,5');
-        Route::post('/login-background/color', [AppSettingController::class, 'updateLoginColor'])->middleware('role:0,1,5');
-        Route::delete('/login-background/image', [AppSettingController::class, 'deleteLoginBackground'])->middleware('role:0,1,5');
-        Route::post('/app-logo', [AppSettingController::class, 'updateAppLogo'])->middleware('role:0,1,5');
-        Route::delete('/app-logo', [AppSettingController::class, 'deleteAppLogo'])->middleware('role:0,1,5');
-        Route::post('/sidebar-links', [AppSettingController::class, 'updateSidebarLinks'])->middleware('role:0,1,5');
+        Route::post('/login-background/image', [AppSettingController::class, 'updateLoginBackground'])->middleware('role:0');
+        Route::post('/login-background/color', [AppSettingController::class, 'updateLoginColor'])->middleware('role:0');
+        Route::delete('/login-background/image', [AppSettingController::class, 'deleteLoginBackground'])->middleware('role:0');
+        Route::post('/app-logo', [AppSettingController::class, 'updateAppLogo'])->middleware('role:0');
+        Route::delete('/app-logo', [AppSettingController::class, 'deleteAppLogo'])->middleware('role:0');
+        Route::post('/sidebar-links', [AppSettingController::class, 'updateSidebarLinks'])->middleware('role:0');
 
         // Datos bancarios para pagos por transferencia: los lee cualquier usuario con sesión, los edita Root/Admin
         Route::get('/bank-info', [AppSettingController::class, 'getBankInfo']);
-        Route::post('/bank-info', [AppSettingController::class, 'updateBankInfo'])->middleware('role:0,1');
+        Route::post('/bank-info', [AppSettingController::class, 'updateBankInfo'])->middleware('role:0');
     });
 });
 
@@ -876,7 +875,7 @@ Route::middleware('auth:sanctum')->group(function () {
     $terminosVigente = '2026-11-26 22:15:00';
     Route::get('/mercado/terminos', function (\Illuminate\Http\Request $request) use ($terminosVigente) {
         $user = $request->user();
-        $aplica = in_array((int) $user->role_id, [4, 5, 6, 7, 8, 9], true);
+        $aplica = in_array((int) $user->role_id, [4, 6, 7, 8, 9], true);
         $fecha = \Illuminate\Support\Facades\DB::table('users')->where('id', $user->id)->value('terminos_mercado_at');
         $vigente = $fecha && (string) $fecha >= $terminosVigente;
         return response()->json(['aplica' => $aplica, 'aceptado' => !$aplica || $vigente, 'aceptado_at' => $vigente ? $fecha : null]);
@@ -907,7 +906,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/tecnico/calificaciones-cliente/pendientes', [\App\Http\Controllers\CalificacionClienteController::class, 'pendientes']);
     Route::post('/tecnico/calificaciones-cliente/{workOrderId}', [\App\Http\Controllers\CalificacionClienteController::class, 'guardar']);
     // Admin/Root: validar
-    Route::middleware('role:0,1')->group(function () {
+    Route::middleware('role:0')->group(function () {
         Route::get('/admin/perfiles-profesionales', [\App\Http\Controllers\PerfilProfesionalController::class, 'porValidar']);
         Route::get('/admin/perfiles-profesionales/{userId}', [\App\Http\Controllers\PerfilProfesionalController::class, 'detalleAdmin']);
         Route::post('/admin/perfiles-profesionales/{userId}/aprobar', [\App\Http\Controllers\PerfilProfesionalController::class, 'aprobar']);
@@ -950,28 +949,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/work-orders/{id}/client-confirm-arrival', [ServiceController::class, 'clientConfirmArrival']);
 
     Route::post('/upload-profile-picture', [ImageController::class, 'uploadProfilePicture']);
-    Route::post('/update-photos', function (\Illuminate\Http\Request $request) {
-        $user = User::find($request->user_id);
-        if (!$user)
-            return response()->json(['error' => 'User not found'], 404);
-
-        if ($request->hasFile('profile_picture')) {
-            $profilePath = $request->file('profile_picture')->store('profiles', 'public');
-            $user->profile_picture = asset('storage/' . $profilePath);
-        }
-        if ($request->hasFile('cover_picture')) {
-            $coverPath = $request->file('cover_picture')->store('covers', 'public');
-            $user->cover_picture = asset('storage/' . $coverPath);
-        }
-        $user->save();
-
-        return response()->json([
-            'message' => 'Photos updated successfully',
-            'profile_picture' => $user->profile_picture,
-            'cover_picture' => $user->cover_picture
-        ]);
-    });
-
     // --- PROPIEDADES Y MAPAS ---
     Route::get('/propiedades', [PropertyController::class, 'index']);
     Route::post('/registro-propiedad', [PropertyController::class, 'store']);
@@ -1028,7 +1005,7 @@ Route::middleware('auth:sanctum')->group(function () {
                     $q->where('properties.tenant_id', $user->tenant_id)
                         ->orWhere('clients.tenant_id', $user->tenant_id);
                 });
-            } elseif ($user->role_id == 3 || $user->role_id == 4) {
+            } elseif ($user->role_id == 4) {
                 $cliente = \Illuminate\Support\Facades\DB::table('clients')->where('user_id', $user->id)->first();
                 if ($cliente) {
                     $sharedPropertyIds = \Illuminate\Support\Facades\DB::table('property_shares')->where('client_id', $cliente->id)->pluck('property_id');
@@ -1383,7 +1360,7 @@ Route::middleware('auth:sanctum')->group(function () {
             $propertyName = $workOrder->property ? ($workOrder->property->nombre_propiedad ?: $workOrder->property->address) : 'Propiedad desconocida';
 
             // Obtenemos administradores (rol 1 y 0)
-            $admins = User::whereIn('role_id', [0, 1])->get();
+            $admins = User::where('role_id', 0)->get();
             \Log::info("Enviando notificación de WorkOrder. Admins encontrados: " . $admins->count());
 
             // Notificamos a los admins y al usuario actual para confirmar
@@ -1543,11 +1520,11 @@ Route::middleware('auth:sanctum')->group(function () {
 
         $senderRole = 'Usuario';
         // El contratista (7) escribe del lado del técnico: es quien cotizó
-        if (in_array((int)$user->role_id, [3, 4, 5]))
+        if (in_array((int)$user->role_id, [4]))
             $senderRole = 'Cliente';
         elseif (\App\Services\RolesRed::esCualquierTecnico($user->role_id))
             $senderRole = 'Técnico de la Red';
-        elseif (in_array((int)$user->role_id, [0, 1]))
+        elseif ((int)$user->role_id === 0)
             $senderRole = 'Admin';
 
         $newMessage = [
@@ -2034,7 +2011,7 @@ Route::middleware('auth:sanctum')->group(function () {
             $workOrder = \App\Models\WorkOrder::withoutGlobalScopes()->with(['property.client', 'networkQuotes'])->findOrFail($id);
 
             // Solo el técnico titular (o Root/Admin) cancela; antes cualquiera con sesión podía cancelar cualquier trabajo
-            if (!in_array((int) $user->role_id, [0, 1], true) && !\App\Services\Cuadrilla::esTitular($user, $workOrder)) {
+            if ((int) $user->role_id !== 0 && !\App\Services\Cuadrilla::esTitular($user, $workOrder)) {
                 $mensaje = \App\Services\Cuadrilla::esDelEquipo($user, (int) $workOrder->id)
                     ? 'Este trabajo es de tu contratista: pídele que lo cancele o que mande a otro técnico.'
                     : 'Solo el técnico asignado puede cancelar este trabajo.';
@@ -2337,7 +2314,7 @@ Route::middleware('auth:sanctum')->group(function () {
                     // Validar permisos: solo autor o admin
                     $isOwner = false;
                     if ($user) {
-                        if (in_array($user->role_id, [0, 1])) $isOwner = true;
+                        if ((int) $user->role_id === 0) $isOwner = true;
                         elseif ($user->tenant_id && ($service->tenant_id == $user->tenant_id || $service->property?->tenant_id == $user->tenant_id)) $isOwner = true;
                         elseif ($service->property?->client?->user_id == $user->id || $service->client_id == $user->id) $isOwner = true;
                         elseif (\App\Services\AccesoPropiedad::esInvitado($user, $service->property_id)) $isOwner = true;
@@ -2359,7 +2336,7 @@ Route::middleware('auth:sanctum')->group(function () {
             // Validar permisos: solo autor o admin
             $isOwner = false;
             if ($user) {
-                if (in_array($user->role_id, [0, 1])) $isOwner = true;
+                if ((int) $user->role_id === 0) $isOwner = true;
                 elseif ($user->tenant_id && ($workOrder->tenant_id == $user->tenant_id || $workOrder->property?->tenant_id == $user->tenant_id)) $isOwner = true;
                 elseif ($workOrder->property?->client?->user_id == $user->id || $workOrder->client_id == $user->id) $isOwner = true;
                 // Propiedad compartida: el invitado opera las solicitudes como dueño
@@ -2438,21 +2415,23 @@ Route::middleware('auth:sanctum')->group(function () {
                   ->orWhereHas('workOrder', fn ($qw) => $qw->withoutGlobalScopes()->where('tecnico_id', $user->id));
             });
         } elseif ($user && \App\Services\RolesRed::esCualquierTecnico($user->role_id)) {
+            // Técnico: sus reportes y los de los trabajos donde está asignado, en el equipo
+            // o con su cotización aceptada (antes filtraba por columnas que no existen y la consulta fallaba)
             $query->where(function ($q) use ($user) {
                 $q->where('technician_id', $user->id)
-                  ->orWhere('user_id', $user->id)
-                  ->orWhereHas('technician', function ($qt) use ($user) {
-                      $qt->where('id', $user->id)->orWhere('email', $user->email);
-                  })
                   ->orWhereHas('service', function ($qs) use ($user) {
-                      $qs->where('technician_id', $user->id)
-                         ->orWhere('assigned_technician_id', $user->id)
-                         ->orWhere('user_id', $user->id);
+                      $qs->withoutGlobalScopes()->where(function ($w) use ($user) {
+                          $w->where('assigned_to', $user->id)
+                            ->orWhereHas('technicians', fn ($t) => $t->where('users.id', $user->id));
+                      });
                   })
                   ->orWhereHas('workOrder', function ($qw) use ($user) {
-                      $qw->where('technician_id', $user->id)
-                         ->orWhere('assigned_technician_id', $user->id)
-                         ->orWhere('user_id', $user->id);
+                      $qw->withoutGlobalScopes()->where(function ($w) use ($user) {
+                          $w->where('tecnico_id', $user->id)
+                            ->orWhereHas('technicians', fn ($t) => $t->where('users.id', $user->id))
+                            ->orWhereIn('id', \Illuminate\Support\Facades\DB::table('network_quotes')
+                                ->where('technician_id', $user->id)->where('status', 'accepted')->select('work_order_id'));
+                      });
                   });
             });
         } elseif ($user && $user->role_id == 4) {
@@ -2480,13 +2459,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
         return $query->orderBy('created_at', 'desc')->get();
     });
-
-    // --- NUEVOS ROLES: ADMINISTRADOR DE PROPIEDADES ---
-    Route::post('/property-managers/link-by-code', [PropertyManagerController::class, 'linkByCode']);
-    Route::post('/property-managers/unlink', [PropertyManagerController::class, 'unlink']);
-    Route::get('/property-managers/my-manager', [PropertyManagerController::class, 'getMyManager']);
-    Route::get('/property-managers/my-status', [PropertyManagerController::class, 'getMyStatus']);
-    Route::post('/property-managers/assign-properties', [PropertyManagerController::class, 'assignProperties']);
 
     // Asistente de ayuda con IA para clientes (además del límite diario del controlador)
     Route::post('/asistente/ayuda', [\App\Http\Controllers\AsistenteController::class, 'ayuda'])->middleware('throttle:10,1');

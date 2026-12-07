@@ -45,7 +45,7 @@ class ElementosTrabajo
     // Devuelve ['error' => mensaje] o los datos para adjuntar().
     public static function preparar(Request $request): array
     {
-        if (!in_array((int) optional($request->user())->role_id, [0, 1], true)) {
+        if ((int) optional($request->user())->role_id !== 0) {
             return ['error' => 'Solo un administrador puede crear trabajos con varios elementos.', 'codigo' => 403];
         }
 
