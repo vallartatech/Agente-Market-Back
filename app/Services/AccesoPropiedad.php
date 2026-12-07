@@ -163,13 +163,13 @@ class AccesoPropiedad
     }
 
     /**
-     * ¿Puede pedir trabajos para esta propiedad? Root, Admin y técnico interno como antes; los demás solo
-     * si es suya (su perfil de cliente), se la compartieron o es de su tenant (gestor, contratista, equipo).
+     * ¿Puede pedir trabajos para esta propiedad? Root siempre; los demás solo si es suya
+     * (su perfil de cliente), se la compartieron o es de su tenant (contratista, equipo).
      */
     public static function puedeOperarPropiedad(?User $user, $propertyId): bool
     {
         if (!$user || !$propertyId) return false;
-        if (in_array((int) $user->role_id, [0, 1, 2], true)) return true;
+        if ((int) $user->role_id === 0) return true;
 
         $propiedad = DB::table('properties')->leftJoin('clients', 'clients.id', '=', 'properties.client_id')
             ->where('properties.id', $propertyId)

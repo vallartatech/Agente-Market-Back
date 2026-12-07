@@ -22,13 +22,12 @@ class MaintenanceController extends Controller
 
     private function esAdmin(Request $request): bool
     {
-        return in_array((int) $request->user()->role_id, [0, 1], true);
+        return (int) $request->user()->role_id === 0;
     }
 
-    // Agendar y editar equipos también lo hace el Técnico Agente durante el levantamiento
     private function puedeProgramar(Request $request): bool
     {
-        return in_array((int) $request->user()->role_id, [0, 1, 2], true);
+        return (int) $request->user()->role_id === 0;
     }
 
     private function reglasPeriodo(): array
@@ -95,7 +94,7 @@ class MaintenanceController extends Controller
     public function elementosDeOrden(Request $request, $id)
     {
         // Admin y cliente ven la cotización vigente; el técnico solo su propia propuesta (no la recotización del admin)
-        $soloPropuesta = !in_array((int) optional($request->user())->role_id, [0, 1], true);
+        $soloPropuesta = (int) optional($request->user())->role_id !== 0;
         $elementos = WorkOrderComponent::where('work_order_id', (int) $id)
             ->orderBy('id')
             ->get(['id', 'label', 'property_component_id', 'maintenance_equipment_id', 'estado']);

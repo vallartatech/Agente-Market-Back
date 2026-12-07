@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 class PerfilProfesional
 {
     public const ROLES_RED = RolesRed::TECNICOS;
-    public const ROLES_REVISORES = [0, 1];
+    public const ROLES_REVISORES = [0];
 
     /** Letras mínimas de la presentación (se bajó de 20 a 10 para no dejar fuera a nadie). */
     public const PRESENTACION_MIN = 10;

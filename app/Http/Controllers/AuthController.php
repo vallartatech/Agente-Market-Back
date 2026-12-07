@@ -12,9 +12,9 @@ class AuthController extends Controller
 {
     // Agente Market: Root y los roles 4-9. Los roles 1-3 son de Agente Solutions (app interna).
     /** Roles que Root puede dar de alta desde el panel (el 9 no: es un 8 que pagó el acceso a la red). */
-    private const ROLES_ALTA_ROOT = [4, 5, 6, 7, 8];
+    private const ROLES_ALTA_ROOT = [4, 6, 7, 8];
     /** Roles que cualquiera puede elegir al registrarse solo (nunca ROOT). */
-    private const ROLES_AUTO_REGISTRO = [4, 5, 6, 7, 8];
+    private const ROLES_AUTO_REGISTRO = [4, 6, 7, 8];
     /** Roles que pueden dar de alta usuarios desde el panel: Root y el contratista (su cuadrilla). */
     private const ROLES_QUE_DAN_ALTA = [0, 7];
 
@@ -166,24 +166,21 @@ class AuthController extends Controller
             $tenantId = $contratista->id;
         }
 
-        $isTechnician = ($request->role_id == 2 || $request->role_id == 6 || $request->role_id == 8);
-        if ($request->role_id == 2 && empty($tenantId)) {
-            $tenantId = 1; // Técnico oficial de Agente Solutions matriz
-        }
+        $isTechnician = ($request->role_id == 6 || $request->role_id == 8);
 
-        // Roles que crean un Tenant propio (Propietarios, Gestores, Contratistas) si no fue creado dentro de una empresa
-        $createsTenant = ($request->role_id == 4 || $request->role_id == 5 || $request->role_id == 7) && empty($tenantId);
+        // Roles que crean un Tenant propio (Propietarios y Contratistas) si no fue creado dentro de una empresa
+        $createsTenant = ($request->role_id == 4 || $request->role_id == 7) && empty($tenantId);
 
-        // Estado inicial de aprobación
-        // Si fue creado directamente desde el panel interno (registroPorAdmin), queda activo y aprobado
-        $isPendingApprovalTech = in_array($request->role_id, [2, 8]);
+        // Estado inicial de aprobación: el técnico de cuadrilla espera a su contratista.
+        // Si fue creado directamente desde el panel (registroPorAdmin), queda activo y aprobado
+        $isPendingApprovalTech = (int) $request->role_id === 8;
         $approvalStatus = ($isPendingApprovalTech && !$isDirectCreation) ? 'pending' : 'approved';
         $isActive = ($isPendingApprovalTech && !$isDirectCreation) ? 0 : 1;
 
         $roleToAssign = (int) $request->role_id;
 
         // Asegurar que el rol exista en la tabla roles
-        foreach ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as $rId) {
+        foreach ([0, 4, 6, 7, 8, 9] as $rId) {
             \DB::table('roles')->insertOrIgnore(['id' => $rId, 'created_at' => now(), 'updated_at' => now()]);
         }
 
@@ -210,18 +207,6 @@ class AuthController extends Controller
             \DB::table('users')->where('id', $user->id)->update(['privacy_accepted_at' => now()]);
         }
 
-        // Si es cliente directo de Agente Solutions (Rol 3)
-        if ($roleToAssign == 3) {
-            \DB::table('clients')->insertOrIgnore([
-                'user_id'    => $user->id,
-                'name'       => trim($user->first_name . ' ' . $user->last_name),
-                'email'      => $user->email,
-                'phone'      => $user->phone_number,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
-
         // Si es técnico o contratista, guardar especialidades
         if (($isTechnician || $roleToAssign == 7) && $request->has('specialties')) {
             // Nombres nuevos no se agregan al catálogo: quedan como sugerencia del técnico para Root/Admin
@@ -231,7 +216,7 @@ class AuthController extends Controller
             }
         }
 
-        // Si el usuario crea su propio espacio/tenant (Roles 4, 5, 7)
+        // Si el usuario crea su propio espacio/tenant (Roles 4 y 7)
         if ($createsTenant) {
             $membershipType = 'market_client_personal';
             $prefix = 'AUT_P';
@@ -239,13 +224,7 @@ class AuthController extends Controller
             $maxClients = 0;
             $subscriptionAmt = 299.00;
 
-            if ($roleToAssign == 5) {
-                $membershipType = 'market_property_manager';
-                $prefix = 'AUT_E';
-                $maxProperties = 30;
-                $maxClients = 30;
-                $subscriptionAmt = 935.00;
-            } elseif ($roleToAssign == 7) {
+            if ($roleToAssign == 7) {
                 $membershipType = 'market_contractor';
                 $prefix = 'AUT_C';
                 $maxProperties = 50;
@@ -287,19 +266,11 @@ class AuthController extends Controller
         }
 
         if ($isTechnician) {
-            $tenantObj = $tenantId ? Tenant::find($tenantId) : null;
-            $isAgenteSolutionsTech = ($tenantId == 1 || ($tenantObj && ($tenantObj->code === 'AUT_01' || stripos($tenantObj->name, 'Agente Solutions') !== false)));
-
-            if ($isAgenteSolutionsTech) {
-                $user->subscription_status = 'exempt';
-                $user->subscription_amount = 0.00;
-            } else {
-                // Técnico independiente o de cuadrilla: 1 AÑO GRATIS, luego $99/mes
-                $user->subscription_status     = 'active';
-                $user->subscription_start      = now();
-                $user->subscription_expires_at = now()->addYear();
-                $user->subscription_amount     = 99.00;
-            }
+            // Técnico independiente o de cuadrilla: 1 AÑO GRATIS, luego $99/mes
+            $user->subscription_status     = 'active';
+            $user->subscription_start      = now();
+            $user->subscription_expires_at = now()->addYear();
+            $user->subscription_amount     = 99.00;
             $user->save();
             $user->load(['tenant', 'specialties']);
 
@@ -609,8 +580,8 @@ class AuthController extends Controller
             ], 403);
         }
 
-        // Verificar suscripción para Autónomos (role 4 o 5)
-        if (in_array($user->role_id, [4, 5])) {
+        // Verificar suscripción del cliente del Mercado (rol 4)
+        if ((int) $user->role_id === 4) {
             $user->load('tenant');
             $tenant = $user->tenant;
             if ($tenant) {
@@ -638,24 +609,6 @@ class AuthController extends Controller
                         'error'     => 'Tu suscripción o prueba gratuita ha vencido. Renueva para recuperar el acceso.'
                     ], 403);
                 }
-            }
-        }
-
-        // Verificar suscripción para Técnicos Externos (role 2)
-        if ($user->role_id == 2 && $user->subscription_status !== 'exempt') {
-            if ($user->subscription_expires_at && now()->isAfter(\Carbon\Carbon::parse($user->subscription_expires_at)) && $user->subscription_status === 'active') {
-                $user->subscription_status = 'expired';
-                $user->save();
-            }
-
-            if ($user->subscription_status === 'expired' || $user->subscription_status === 'pending_payment') {
-                return response()->json([
-                    'blocked'   => true,
-                    'reason'    => 'expired_technician',
-                    'user_id'   => $user->id,
-                    'amount'    => $user->subscription_amount ?? 99.00,
-                    'error'     => 'Tu año de prueba o suscripción de técnico ha vencido. Paga tu mensualidad de $99.00 para continuar.'
-                ], 403);
             }
         }
 

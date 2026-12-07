@@ -80,13 +80,13 @@ class ServiceController extends Controller
             return null;
         }
 
-        if (!in_array((int) $user->role_id, [0, 1, 2], true)) {
+        if ((int) $user->role_id !== 0) {
             return null;
         }
         if (in_array($estado, self::ESTADOS_VALIDADOS, true)) {
             return 'Este trabajo ya fue validado: sus evidencias ya no se pueden modificar.';
         }
-        if ($estado === 'por aprobar' && !in_array((int) $user->role_id, [0, 1], true)) {
+        if ($estado === 'por aprobar' && (int) $user->role_id !== 0) {
             return 'El trabajo ya se envió a aprobación: solo el administrador puede modificar sus evidencias.';
         }
         return null;
@@ -436,10 +436,6 @@ class ServiceController extends Controller
     // Cada guardado crea una versión nueva (#N+1); las anteriores no se tocan
     public function storeFinalReport(Request $request, $id)
     {
-        if ((int) optional($request->user())->role_id === 3) {
-            return response()->json(['success' => false, 'error' => 'No autorizado'], 403);
-        }
-
         [$type, $realId] = $this->columnaReporteFinal($id);
         if ($realId === 'null' || !$realId) {
             return response()->json(['success' => false, 'error' => 'ID de trabajo inválido (null)'], 400);
@@ -602,12 +598,7 @@ class ServiceController extends Controller
             $servicio->property_id = $request->property_id;
             $servicio->property_area_id = $request->property_area_id;
 
-            $user = $request->user();
-            if ($user && $user->role_id == 3) {
-                $servicio->requested_by = $user->id;
-            } else {
-                $servicio->requested_by = $request->filled('requested_by') ? $request->requested_by : null;
-            }
+            $servicio->requested_by = $request->filled('requested_by') ? $request->requested_by : null;
 
             // --- SUBIDA A CLOUDINARY ---
             $cloudinary = new Cloudinary(env('CLOUDINARY_URL') ?: config('cloudinary.cloud_url'));
@@ -760,24 +751,8 @@ class ServiceController extends Controller
             // Propiedades que le compartieron al usuario: las usa como dueño
             $compartidas = \App\Services\AccesoPropiedad::compartidasCon($user);
 
-            if ($user && $user->role_id == 3) {
-                $cliente = DB::table('clients')->where('user_id', $user->id)->first();
-
-                if ($cliente || !empty($compartidas)) {
-                    $query->withoutGlobalScope(\App\Models\Scopes\TenantScope::class)
-                        ->where(function ($q) use ($cliente, $compartidas) {
-                            $q->whereIn('property_id', $compartidas);
-                            if ($cliente) {
-                                $q->orWhereHas('property', function ($qp) use ($cliente) {
-                                    $qp->withoutGlobalScopes()->where('client_id', $cliente->id);
-                                });
-                            }
-                        });
-                } else {
-                    return response()->json([], 200);
-                }
-            } elseif ($user && $user->role_id == 4) {
-                // Autónomo: solo ve servicios de propiedades de su empresa (o asignados a técnicos de su empresa)
+            if ($user && $user->role_id == 4) {
+                // Cliente del Mercado: solo ve servicios de propiedades de su empresa (o asignados a técnicos de su empresa)
                 // y los de propiedades que le compartieron. Sin tenant no se filtra por tenant NULL.
                 $query->withoutGlobalScope(\App\Models\Scopes\TenantScope::class)
                     ->where(function ($q) use ($user, $compartidas) {
@@ -792,26 +767,6 @@ class ServiceController extends Controller
                                 });
                         }
                     });
-            } elseif ($user && $user->role_id == 1) {
-                // ADMIN (Rol 1): Solo ve levantamientos vinculados a su tenant / administración y sus técnicos
-                $query->where(function ($q) use ($user) {
-                    if (!empty($user->tenant_id)) {
-                        $q->where('tenant_id', $user->tenant_id)
-                            ->orWhereHas('property', function ($qp) use ($user) {
-                                $qp->where('tenant_id', $user->tenant_id);
-                            })
-                            ->orWhereHas('technician', function ($qt) use ($user) {
-                                $qt->where('tenant_id', $user->tenant_id);
-                            });
-                    } else {
-                        // Admin matriz sin tenant asignado: solo servicios de la matriz (sin tenant o tenant_id = 1)
-                        $q->whereNull('tenant_id')
-                            ->orWhere('tenant_id', 1)
-                            ->orWhereHas('property', function ($qp) {
-                                $qp->whereNull('tenant_id')->orWhere('tenant_id', 1);
-                            });
-                    }
-                });
             } elseif ($user && $user->role_id !== 0 && $user->tenant_id) {
                 $query->where(function ($q) use ($user) {
                     $q->where('tenant_id', $user->tenant_id)
@@ -1390,7 +1345,7 @@ class ServiceController extends Controller
             $esCierre = in_array($request->status, ['completed', 'Finalizado', 'Listo'], true);
             $actor = auth('sanctum')->user();
             if ($esCierre && str_contains(mb_strtolower((string) $servicio->title), 'levantamiento')
-                && (!$actor || !in_array((int) $actor->role_id, [0, 1], true))) {
+                && (!$actor || (int) $actor->role_id !== 0)) {
                 return response()->json(['success' => false, 'message' => 'Solo un administrador puede finalizar el levantamiento.'], 403);
             }
 
@@ -1409,7 +1364,7 @@ class ServiceController extends Controller
 
                             // NOTIFICAR A LOS ADMINS
                             try {
-                                $admins = \App\Models\User::whereIn('role_id', [0, 1])->get();
+                                $admins = \App\Models\User::where('role_id', 0)->get();
                                 $notification = new \App\Notifications\ClientSurveyCompletedNotification($propiedad);
                                 foreach ($admins as $admin) {
                                     $admin->notify($notification);
@@ -1645,7 +1600,7 @@ class ServiceController extends Controller
 
                 // Agente Solutions: Root, Admins y el cliente de la propiedad
                 // (withoutGlobalScopes para que Root y Admin la reciban sin importar el tenant_id)
-                $admins = User::withoutGlobalScopes()->whereIn('role_id', [0, 1])->get();
+                $admins = User::withoutGlobalScopes()->where('role_id', 0)->get();
                 foreach ($admins as $admin) {
                     $admin->notify($notif);
                 }
@@ -1698,7 +1653,7 @@ class ServiceController extends Controller
             $duenoId = \App\Http\Controllers\MisClientesController::duenoDeOrden((int) $orden->id);
             $esDueno = ($duenoId && (int) $duenoId === (int) $user->id)
                 || \App\Services\AccesoPropiedad::esInvitado($user, $orden->property_id);
-            if (!$esDueno && !in_array((int) $user->role_id, [0, 1], true)) {
+            if (!$esDueno && (int) $user->role_id !== 0) {
                 return response()->json(['error' => 'Solo el dueño de la propiedad puede confirmar la llegada'], 403);
             }
 
@@ -1741,7 +1696,7 @@ class ServiceController extends Controller
     {
         try {
             $user = auth('sanctum')->user();
-            if (!$user || !in_array((int) $user->role_id, [0, 1])) {
+            if (!$user || (int) $user->role_id !== 0) {
                 return response()->json(['error' => 'Acceso denegado. Exclusivo para Usuario Root.'], 403);
             }
 
@@ -1765,7 +1720,7 @@ class ServiceController extends Controller
 
             // 2. Incluir técnicos con trabajos asignados o arribo confirmado incluso si no han enviado GPS continuo
             $techsAssigned = DB::table('users')
-                ->whereIn('role_id', [2, 4, 5, 7])
+                ->whereIn('role_id', [4, 7])
                 ->select('id as user_id', 'first_name', 'last_name', 'email', 'phone_number', 'profile_picture')
                 ->get();
 
@@ -1988,7 +1943,7 @@ class ServiceController extends Controller
             }
 
             // 1. Notificar a Admins / Root
-            $admins = User::withoutGlobalScopes()->whereIn('role_id', [0, 1])->get();
+            $admins = User::withoutGlobalScopes()->where('role_id', 0)->get();
             if ($admins->count() > 0) {
                 Notification::send($admins, new \App\Notifications\SecondVisitRequested($model, $request->fecha_propuesta, $request->motivo, $techName));
             }
@@ -2079,7 +2034,7 @@ class ServiceController extends Controller
             $model->save();
 
             // Notificar a Root y Administradores (rol 0 y 1)
-            $admins = User::withoutGlobalScopes()->whereIn('role_id', [0, 1])->get();
+            $admins = User::withoutGlobalScopes()->where('role_id', 0)->get();
             if ($admins->count() > 0) {
                 Notification::send($admins, new \App\Notifications\SecondVisitAgreed($model, $request->fecha_confirmada, $request->accion));
             }

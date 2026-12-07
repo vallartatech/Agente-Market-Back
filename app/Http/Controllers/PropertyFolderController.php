@@ -17,7 +17,7 @@ class PropertyFolderController extends Controller
 {
     private function esAdmin($user)
     {
-        return $user && in_array((int) $user->role_id, [0, 1]);
+        return $user && (int) $user->role_id === 0;
     }
 
     // Root (rol 0) ve todas; los demás solo las de su tenant (sin tenant = Agente Solutions)

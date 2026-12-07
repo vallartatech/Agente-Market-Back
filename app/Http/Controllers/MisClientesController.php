@@ -33,7 +33,7 @@ class MisClientesController extends Controller
         if (!$tenantId) return null;
 
         $dueno = DB::table('tenants')->where('id', $tenantId)->value('owner_user_id')
-            ?: DB::table('users')->where('tenant_id', $tenantId)->whereIn('role_id', [3, 4, 5, 7])->orderBy('id')->value('id');
+            ?: DB::table('users')->where('tenant_id', $tenantId)->whereIn('role_id', [4, 7])->orderBy('id')->value('id');
         return $dueno ? (int) $dueno : null;
     }
 

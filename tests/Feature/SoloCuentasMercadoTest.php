@@ -66,7 +66,7 @@ class SoloCuentasMercadoTest extends TestCase
     // Los datos internos están en varias empresas (no solo la 1): lo que cuenta es el rol
     public function test_una_cuenta_interna_con_token_no_usa_la_api_sea_de_la_empresa_que_sea(): void
     {
-        foreach ([[1, 15], [2, 1], [2, 8], [2, null], [3, 1], [3, null]] as [$rol, $tenant]) {
+        foreach ([[1, 15], [2, 1], [2, 8], [2, null], [3, 1], [3, null], [5, null]] as [$rol, $tenant]) {
             Sanctum::actingAs($this->usuario($rol, $tenant));
             $this->getJson('/api/prueba-cuentas-mercado')->assertForbidden()->assertJsonPath('reason', 'cuenta_interna');
         }
@@ -74,7 +74,7 @@ class SoloCuentasMercadoTest extends TestCase
 
     public function test_root_y_las_cuentas_del_mercado_si_usan_la_api(): void
     {
-        foreach ([0, 4, 5, 6, 7, 8, 9] as $rol) {
+        foreach ([0, 4, 6, 7, 8, 9] as $rol) {
             Sanctum::actingAs($this->usuario($rol));
             $this->getJson('/api/prueba-cuentas-mercado')->assertOk();
         }

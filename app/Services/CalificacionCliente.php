@@ -44,7 +44,7 @@ class CalificacionCliente
             }
             $cliente = User::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
-                ->whereIn('role_id', [3, 4, 5, 7])
+                ->whereIn('role_id', [4, 7])
                 ->value('id');
             if ($cliente) {
                 return (int) $cliente;

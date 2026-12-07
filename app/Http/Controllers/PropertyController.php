@@ -42,38 +42,7 @@ class PropertyController extends Controller
 
         $clientId = null;
 
-        if ($user->role_id == 3) {
-
-            // 🔥 AUTO-REPARADOR NIVEL DIOS 🔥
-            // Buscamos por ID o por Correo para que no haya duplicados
-            $cliente = DB::table('clients')
-                ->where('user_id', $user->id)
-                ->orWhere('email', $user->email)
-                ->first();
-
-            if (!$cliente) {
-                // 1. Si de verdad no existe, lo creamos
-                $clientId = DB::table('clients')->insertGetId([
-                    'user_id' => $user->id,
-                    'name' => trim($user->first_name . ' ' . $user->last_name) ?: 'Cliente Web',
-                    'email' => $user->email,
-                    'phone' => $user->phone_number ?? 'Sin teléfono',
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ]);
-            } else {
-                // 2. Si ya existía el correo pero estaba desvinculado de este nuevo ID, lo reconectamos silenciosamente
-                if ($cliente->user_id !== $user->id) {
-                    DB::table('clients')->where('id', $cliente->id)->update([
-                        'user_id' => $user->id
-                    ]);
-                }
-                $clientId = $cliente->id;
-            }
-
-        } else {
-            $clientId = $request->client_id;
-        }
+        $clientId = $request->client_id;
 
         // --- SUBIDA A CLOUDINARY (Fachadas) ---
         $uploadedFileUrl = null;
@@ -164,22 +133,9 @@ class PropertyController extends Controller
 
             $query = Property::with(['client', 'tenant'])->orderByDesc('created_at');
 
-            // Filtrado basado en el rol (Si es Cliente 3, solo ve las suyas)
             $cliente = null;
-            if ($user->role_id == 3) {
-                $cliente = DB::table('clients')->where('user_id', $user->id)->first();
-                if ($cliente) {
-                    $sharedPropertyIds = DB::table('property_shares')->where('client_id', $cliente->id)->pluck('property_id');
-                    $query->where(function ($q) use ($cliente, $sharedPropertyIds) {
-                        $q->where('client_id', $cliente->id)
-                            ->orWhereIn('id', $sharedPropertyIds);
-                    });
-                } else {
-                    // Si el usuario no tiene perfil, le devolvemos una lista vacía
-                    return response()->json([], 200);
-                }
-            } elseif ($user->role_id == 4 || $user->role_id == 5) {
-                // Autónomo: ve las propiedades de su empresa, de sus clientes, o creadas bajo su perfil
+            if ((int) $user->role_id === 4) {
+                // Cliente del Mercado: ve las propiedades de su empresa, de sus clientes, o creadas bajo su perfil
                 // Sin tenant_id NO se filtra por tenant: where('tenant_id', null) equivale
                 // a "IS NULL" y devolvería todas las propiedades de Agente Solutions.
                 $tenantId = $user->tenant_id;
@@ -262,7 +218,7 @@ class PropertyController extends Controller
                     } else {
                         $is_shared_by_me = DB::table('property_shares')->where('property_id', $p->id)->exists();
                     }
-                } else if ($user->role_id == 0 || $user->role_id == 1) {
+                } else if ((int) $user->role_id === 0) {
                     $is_shared_by_me = DB::table('property_shares')->where('property_id', $p->id)->exists();
                 }
 
@@ -322,14 +278,6 @@ class PropertyController extends Controller
                 return response()->json(['error' => 'Solo el dueño de la propiedad puede borrar esta propiedad.'], 403);
             }
 
-            // Verificar que no sea un usuario que solo tiene la propiedad compartida
-            if ($user->role_id == 3) {
-                $cliente = DB::table('clients')->where('user_id', $user->id)->first();
-                if (!$cliente || $property->client_id !== $cliente->id) {
-                    return response()->json(['error' => 'Acceso denegado. No eres el dueño principal de esta propiedad.'], 403);
-                }
-            }
-
             // Nota: Esto elimina fotos solo si quedaron algunas viejas guardadas en local.
             // Las de Cloudinary se quedan en la nube como respaldo.
             if ($property->facade_photo_path && !str_contains($property->facade_photo_path, 'cloudinary.com')) {
@@ -372,14 +320,6 @@ class PropertyController extends Controller
             // Propiedad compartida: el invitado la opera como dueño, pero no puede editar la propiedad
             if (\App\Services\AccesoPropiedad::esSoloInvitado($user, $property)) {
                 return response()->json(['error' => 'Solo el dueño de la propiedad puede editar esta propiedad.'], 403);
-            }
-
-            // Un cliente solo edita las suyas (no las que le compartieron)
-            if ((int) $user->role_id === 3) {
-                $cliente = DB::table('clients')->where('user_id', $user->id)->first();
-                if (!$cliente || $property->client_id !== $cliente->id) {
-                    return response()->json(['error' => 'Solo el dueño principal puede editar esta propiedad.'], 403);
-                }
             }
 
             // Validación
@@ -517,7 +457,7 @@ class PropertyController extends Controller
                 'type' => $c->type,
                 'concept' => $c->concept,
                 'observations' => $c->observations,
-                'internal_observations' => in_array((int) $user->role_id, [0, 1], true) ? $c->internal_observations : null,
+                'internal_observations' => (int) $user->role_id === 0 ? $c->internal_observations : null,
                 'validity_days' => $c->validity_days ?? 15,
                 'evidence_photo_path' => $c->evidence_photo_path,
                 'created_at' => $fecha($c->created_at),
@@ -692,13 +632,6 @@ class PropertyController extends Controller
                 ->get();
 
             $is_shared_with_me = false;
-            $user = auth('sanctum')->user();
-            if ($user && $user->role_id == 3) {
-                $cliente = DB::table('clients')->where('user_id', $user->id)->first();
-                if ($cliente && $propiedad->client_id !== $cliente->id) {
-                    $is_shared_with_me = true;
-                }
-            }
 
             return response()->json([
                 'propiedad' => $propiedad,
@@ -781,7 +714,7 @@ class PropertyController extends Controller
     // Si vuelve a abrirse, se borra el registro.
     private function registrarCierre(WorkOrder $workOrder, string $nuevoEstado, $user): void
     {
-        $esAdmin = $user && in_array((int) $user->role_id, [0, 1]);
+        $esAdmin = $user && (int) $user->role_id === 0;
         if ($nuevoEstado === 'Listo' && $esAdmin && $workOrder->status !== $workOrder->getOriginal('status')) {
             $tieneTicket = \App\Models\WorkReport::where('work_order_id', $workOrder->id)->where('stage', 'ticket')->exists();
             $workOrder->ticket_status = $tieneTicket ? 'con_ticket' : 'sin_ticket';
@@ -797,10 +730,7 @@ class PropertyController extends Controller
     public function updateWorkOrderStatus(Request $request, $id)
     {
         $user = auth('sanctum')->user();
-        // El Técnico Agente (rol 2) no puede finalizar: su "Listo" queda Por Aprobar hasta que un admin lo apruebe
-        $nuevoEstado = ($request->status === 'Listo' && $user && (int) $user->role_id === 2)
-            ? 'Por Aprobar'
-            : $request->status;
+        $nuevoEstado = $request->status;
 
         if (is_string($id) && str_starts_with($id, 'batch_')) {
             $batchId = str_replace('batch_', '', $id);
@@ -911,7 +841,7 @@ class PropertyController extends Controller
             }
 
             // Si el técnico lo manda a aprobación (o lo marca "Listo" otro rol), notificamos al Admin
-            $esAdmin = $user && in_array((int) $user->role_id, [0, 1]);
+            $esAdmin = $user && (int) $user->role_id === 0;
             // En Agente Market no: ahí el aviso va solo al cliente y al técnico (TrabajoFinalizadoRed)
             if (in_array($nuevoEstado, ['Por Aprobar', 'Listo']) && !in_array($oldStatus, ['Por Aprobar', 'Listo']) && !$esAdmin && !$workOrder->publish_network) {
                 try {
@@ -1367,15 +1297,6 @@ class PropertyController extends Controller
 
             $query = DB::table('work_orders');
 
-            if ($user->role_id == 3) {
-                $cliente = DB::table('clients')->where('user_id', $user->id)->first();
-                if (!$cliente)
-                    return response()->json(['sos' => 0, 'todo' => 0, 'progress' => 0, 'done' => 0]);
-
-                $propertyIds = DB::table('properties')->where('client_id', $cliente->id)->pluck('id');
-                $query->whereIn('property_id', $propertyIds);
-            }
-
             $stats = $query->select('status', DB::raw('count(*) as total'))
                 ->groupBy('status')
                 ->get()
@@ -1383,16 +1304,6 @@ class PropertyController extends Controller
 
             // SOS son los de prioridad 'Urgente' Y que no estén en estado 'Listo'
             $sosQuery = DB::table('work_orders')->where('priority', 'Urgente')->where('status', '!=', 'Listo');
-            if ($user->role_id == 3) {
-                $cliente = DB::table('clients')->where('user_id', $user->id)->first();
-                if ($cliente) {
-                    $propertyIds = DB::table('properties')->where('client_id', $cliente->id)->pluck('id');
-                    $sosQuery->whereIn('property_id', $propertyIds);
-                } else {
-                    $sosCount = 0;
-                }
-            }
-
             if (!isset($sosCount)) {
                 $sosCount = $sosQuery->count();
             }
@@ -1446,7 +1357,7 @@ class PropertyController extends Controller
 
             // NOTIFICAR A LOS ADMINS (Opcional)
             try {
-                $admins = \App\Models\User::whereIn('role_id', [0, 1])->get();
+                $admins = \App\Models\User::where('role_id', 0)->get();
                 $notification = new \App\Notifications\ClientSurveyCompletedNotification($propiedad);
                 foreach ($admins as $admin) {
                     $admin->notify($notification);
@@ -1525,19 +1436,11 @@ class PropertyController extends Controller
                 return response()->json(['error' => 'Solo el dueño de la propiedad puede compartir esta propiedad.'], 403);
             }
 
-            // Solo dueño o admin puede compartir
-            if ($user->role_id == 3) {
-                $clienteDuenio = DB::table('clients')->where('user_id', $user->id)->first();
-                if (!$clienteDuenio || $property->client_id !== $clienteDuenio->id) {
-                    return response()->json(['error' => 'Solo el dueño principal puede compartir la propiedad.'], 403);
-                }
-            }
-
             // Buscar al cliente por email
             $clienteInvitado = DB::table('clients')->where('email', $request->email)->first();
             if (!$clienteInvitado) {
                 // Buscamos a ver si es un usuario
-                $userInvitado = User::where('email', $request->email)->where('role_id', 3)->first();
+                $userInvitado = User::where('email', $request->email)->where('role_id', 4)->first();
                 if ($userInvitado) {
                     // Si es usuario pero no tiene perfil de cliente, se lo creamos temporalmente o lo denegamos.
                     // Para simplificar, devolvemos error y le decimos que debe haber iniciado sesión al menos una vez
@@ -1583,7 +1486,7 @@ class PropertyController extends Controller
             }
 
             // A los admins
-            $admins = User::whereIn('role_id', [0, 1])->get();
+            $admins = User::where('role_id', 0)->get();
             Notification::send($admins, new \App\Notifications\PropertySharedNotification($ownerName, $guestName, $propName, 'admin'));
 
             return response()->json(['message' => 'Propiedad compartida con éxito'], 200);
@@ -1604,14 +1507,6 @@ class PropertyController extends Controller
             // Propiedad compartida: el invitado la opera como dueño, pero no puede quitar invitados de la propiedad
             if (\App\Services\AccesoPropiedad::esSoloInvitado($user, $property)) {
                 return response()->json(['error' => 'Solo el dueño de la propiedad puede quitar invitados de esta propiedad.'], 403);
-            }
-
-            // Solo dueño o admin puede revocar
-            if ($user->role_id == 3) {
-                $clienteDuenio = DB::table('clients')->where('user_id', $user->id)->first();
-                if (!$clienteDuenio || $property->client_id !== $clienteDuenio->id) {
-                    return response()->json(['error' => 'Solo el dueño principal puede revocar la herencia.'], 403);
-                }
             }
 
             $clienteInvitado = DB::table('clients')->where('id', $clientId)->first();
@@ -1642,7 +1537,7 @@ class PropertyController extends Controller
                 }
 
                 // A los admins
-                $admins = User::whereIn('role_id', [0, 1])->get();
+                $admins = User::where('role_id', 0)->get();
                 Notification::send($admins, new \App\Notifications\PropertyShareRevokedNotification($ownerName, $guestName, $propName, 'admin'));
             }
 

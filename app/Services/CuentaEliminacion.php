@@ -37,7 +37,7 @@ class CuentaEliminacion
     private const DISCO_PUBLICO = 'public';
 
     /** Roles con permisos de administración dentro de un tenant. */
-    private const ROLES_ADMIN_TENANT = [1, 4, 5, 7];
+    private const ROLES_ADMIN_TENANT = [4, 7];
 
     // ─────────────────────────── 1. Solicitud ───────────────────────────
 

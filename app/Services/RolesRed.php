@@ -18,11 +18,11 @@ final class RolesRed
     /** Ven el Mercado abierto, cotizan, reciben avisos de trabajos nuevos y tienen QR para que los contraten. */
     public const QUE_COTIZAN = [6, 7, 9];
 
-    /** Los técnicos de la red más el Técnico Agente interno (2), para lo que comparten los dos entornos. */
-    public const TODOS_LOS_TECNICOS = [2, 6, 7, 8, 9];
+    /** Todos los técnicos del Mercado. */
+    public const TODOS_LOS_TECNICOS = [6, 7, 8, 9];
 
     /** Técnicos con clientes propios ("Mis clientes"): todos menos el de cuadrilla, cuyos clientes son de su contratista. */
-    public const TECNICOS_CON_CLIENTES = [2, 6, 7, 9];
+    public const TECNICOS_CON_CLIENTES = [6, 7, 9];
 
     /** Sin datos de cobro en su perfil: su contratista les paga por fuera de la app. */
     public const SIN_COBRO = [8];

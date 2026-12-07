@@ -34,7 +34,7 @@ class AjusteCotizacionController extends Controller
     public static function puedeResponderPorDueno(?User $user, ?WorkOrder $orden): bool
     {
         if (!$user || !$orden) return false;
-        if (in_array((int) $user->role_id, [0, 1], true)) return true;
+        if ((int) $user->role_id === 0) return true;
 
         $duenoId = MisClientesController::duenoDeOrden((int) $orden->id);
         if ($duenoId && (int) $duenoId === (int) $user->id) return true;
@@ -50,11 +50,11 @@ class AjusteCotizacionController extends Controller
             return true;
         }
 
-        // Equipo del cliente de la red (gestor, contratista): mismo tenant que la orden
+        // Equipo del cliente de la red (contratista): mismo tenant que la orden
         $tenantOrden = \App\Models\ClientTechnicianRelation::tenantDeBloqueo($orden->tenant_id ?: $orden->property?->tenant_id);
         return $tenantOrden
             && (int) $user->tenant_id === $tenantOrden
-            && in_array((int) $user->role_id, [3, 4, 5, 7], true);
+            && in_array((int) $user->role_id, [4, 7], true);
     }
 
     // GET /mercado-trabajos/{id}/ajustes — historial para el técnico y para el dueño

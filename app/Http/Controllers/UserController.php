@@ -174,10 +174,10 @@ class UserController extends Controller
     // =========================================================================
     public function updateRole(Request $request, $id)
     {
-        // Solo Root o un Admin cambian roles; el Admin, solo dentro de su empresa
+        // Solo Root cambia roles
         $actual = auth('sanctum')->user();
-        if (!$actual || !in_array((int) $actual->role_id, [0, 1], true)) {
-            return response()->json(['success' => false, 'message' => 'Solo Root o un Administrador pueden cambiar roles.'], 403);
+        if (!$actual || (int) $actual->role_id !== 0) {
+            return response()->json(['success' => false, 'message' => 'Solo Root puede cambiar roles.'], 403);
         }
         $esRoot = (int) $actual->role_id === 0;
         $deOtraEmpresa = fn ($tenantId) => !$esRoot
@@ -185,10 +185,10 @@ class UserController extends Controller
 
         $realId = str_replace('u_', '', $id);
 
-        // Roles asignables en Agente Market (los 1-3 son de Agente Solutions): 4 Cliente particular, 5 Gestor inmobiliario,
-        // 6 Técnico independiente, 7 Contratista, 8 Técnico de cuadrilla, 9 Técnico de cuadrilla con acceso a la red
+        // Roles asignables en Agente Market: 4 Cliente particular, 6 Técnico independiente, 7 Contratista,
+        // 8 Técnico de cuadrilla, 9 Técnico de cuadrilla con acceso a la red
         $request->validate([
-            'role_id' => 'required|numeric|in:0,4,5,6,7,8,9'
+            'role_id' => 'required|numeric|in:0,4,6,7,8,9'
         ]);
 
         // SEGURIDAD: Nadie puede ser ascendido a ROOT desde la interfaz
@@ -274,21 +274,15 @@ class UserController extends Controller
 
         $user->role_id = (int)$request->role_id;
 
-        // Si se cambia a Autónomo Empresarial (4) o Personal (5), crear/activar Tenant
-        if (in_array((int)$request->role_id, [4, 5])) {
-            $isPersonal     = ((int)$request->role_id === 5);
-            $membershipType = $request->membership_type ?? ($isPersonal ? 'autonomo_personal' : 'autonomo_empresarial');
-            
+        // Si se cambia a cliente del Mercado (4), crear/activar Tenant
+        if ((int)$request->role_id === 4) {
+            $membershipType = $request->membership_type ?? 'autonomo_empresarial';
+
             if ($membershipType === 'autonomo_fundador') {
                 $subAmount     = 659.00;
                 $maxProperties = 9999;
                 $maxClients    = 9999;
                 $codePrefix    = 'AUT_F_';
-            } elseif ($isPersonal) {
-                $subAmount     = 299.00;
-                $maxProperties = 3;
-                $maxClients    = 0;
-                $codePrefix    = 'AUT_P_';
             } else {
                 $subAmount     = 935.00;
                 $maxProperties = 30;
@@ -350,21 +344,12 @@ class UserController extends Controller
                     ->whereNull('tenant_id')
                     ->update(['tenant_id' => $tenant->id]);
             }
-        } elseif (((int)$request->role_id === 2 || (int)$request->role_id === 8) && !\App\Services\Cuadrilla::esRolMiembro($rolAnterior)) {
-            // Técnico: si es externo de Agente Solutions, tiene 1 año gratis, luego $99/mes
-            // (un 9 que regresa a 8 conserva su suscripción)
-            $tenantObj = $user->tenant_id ? Tenant::find($user->tenant_id) : null;
-            $isAgenteSolutionsTech = ($user->tenant_id == 1 || ($tenantObj && ($tenantObj->code === 'AUT_01' || stripos($tenantObj->name, 'Agente Solutions') !== false)));
-
-            if ($isAgenteSolutionsTech) {
-                $user->subscription_status = 'exempt';
-                $user->subscription_amount = 0.00;
-            } else {
-                $user->subscription_status     = 'active';
-                $user->subscription_start      = now();
-                $user->subscription_expires_at = now()->addYear();
-                $user->subscription_amount     = 99.00;
-            }
+        } elseif ((int)$request->role_id === 8 && !\App\Services\Cuadrilla::esRolMiembro($rolAnterior)) {
+            // Técnico de cuadrilla: 1 año gratis, luego $99/mes (un 9 que regresa a 8 conserva su suscripción)
+            $user->subscription_status     = 'active';
+            $user->subscription_start      = now();
+            $user->subscription_expires_at = now()->addYear();
+            $user->subscription_amount     = 99.00;
         }
 
         $user->save();
@@ -409,18 +394,8 @@ class UserController extends Controller
             
             if ($currentUser && $currentUser->role_id === 0) {
                 // ROOT: Visión global completa de todos los usuarios
-            } elseif ($currentUser && $currentUser->role_id === 1) {
-                // ADMIN (Rol 1): Exclusivo de su propia administración/tenant.
-                // No se mezcla con ROOT ni con otros administradores/tenants ni la red pública.
-                $usersQuery->where(function($q) use ($currentUser) {
-                    if (!empty($currentUser->tenant_id)) {
-                        $q->where('tenant_id', $currentUser->tenant_id);
-                    } else {
-                        $q->where('id', $currentUser->id);
-                    }
-                })->where('role_id', '!=', 0);
-            } elseif ($currentUser && in_array($currentUser->role_id, [3, 4, 5])) {
-                // CLIENTE (de la Red / Particular / Autónomo): ve técnicos propios y todos los técnicos (2, 6, 7 y 8)
+            } elseif ($currentUser && in_array($currentUser->role_id, [4])) {
+                // CLIENTE del Mercado: ve técnicos propios y todos los técnicos (6, 7, 8 y 9)
                 $usersQuery->where(function($q) use ($currentUser) {
                     $q->where('id', $currentUser->id)
                       ->orWhere(function($sub) use ($currentUser) {
@@ -436,7 +411,7 @@ class UserController extends Controller
                 // CONTRATISTA (Rol 7): él y su cuadrilla (incluye a quienes quitó, para su historial)
                 $usersQuery->where('tenant_id', $currentUser->tenant_id)->where('role_id', '!=', 0);
             } elseif ($currentUser && !empty($currentUser->tenant_id)) {
-                // Usuario con Tenant (Autónomo, Gestor, etc.):
+                // Usuario con Tenant:
                 $usersQuery->where(function($q) use ($currentUser) {
                     $q->where('tenant_id', $currentUser->tenant_id)
                       ->orWhere('id', $currentUser->id)
@@ -446,7 +421,7 @@ class UserController extends Controller
                 // Usuario sin tenant: se ve a sí mismo y a técnicos disponibles
                 $usersQuery->where(function($q) use ($currentUser) {
                     $q->where('id', $currentUser->id)
-                      ->orWhereIn('role_id', [2, 8]);
+                      ->orWhere('role_id', 8);
                 })->where('role_id', '!=', 0);
             }
 
@@ -511,7 +486,7 @@ class UserController extends Controller
             });
 
             // Si es un cliente, no incluimos la tabla clients externa ya que solo le interesan sus técnicos
-            if ($currentUser && in_array($currentUser->role_id, [3, 4, 5])) {
+            if ($currentUser && in_array($currentUser->role_id, [4])) {
                 return response()->json($usuarios->values(), 200);
             }
 
@@ -577,7 +552,7 @@ class UserController extends Controller
         if ($actual && \App\Services\Cuadrilla::esContratista($actual)) {
             return response()->json(['error' => 'Para sacar a un técnico de tu cuadrilla usa "Quitar"; así se conserva el historial de sus trabajos.'], 403);
         }
-        if (!$actual || !in_array((int) $actual->role_id, [0, 1, 4, 5], true)) {
+        if (!$actual || !in_array((int) $actual->role_id, [0, 4], true)) {
             return response()->json(['error' => 'Acceso Denegado.'], 403);
         }
         $esRoot = (int) $actual->role_id === 0;
@@ -633,7 +608,7 @@ class UserController extends Controller
     public function cancelarEliminacion($id)
     {
         $actual = auth('sanctum')->user();
-        if (!$actual || !in_array((int) $actual->role_id, [0, 1], true)) {
+        if (!$actual || (int) $actual->role_id !== 0) {
             return response()->json(['error' => 'Acceso Denegado.'], 403);
         }
 
@@ -683,7 +658,7 @@ class UserController extends Controller
         // Bloquean Root, Admin y los dueños de empresa de la red, cada uno dentro de su empresa;
         // el contratista, solo a los técnicos de su cuadrilla
         $actual = auth('sanctum')->user();
-        if (!$actual || !in_array((int) $actual->role_id, [0, 1, 4, 5, 7], true)) {
+        if (!$actual || !in_array((int) $actual->role_id, [0, 4, 7], true)) {
             return response()->json(['error' => 'Acceso Denegado.'], 403);
         }
         $esRoot = (int) $actual->role_id === 0;
@@ -749,9 +724,8 @@ class UserController extends Controller
     public function getTecnicos(Request $request)
     {
         $currentUser = auth('sanctum')->user();
-        // ?con_admins=1 → también los admins (rol 1), para asignar trabajos a cualquiera del equipo
-        $roles = $request->boolean('con_admins') ? [1, 2, 8] : [2, 8];
-        $query = User::withoutGlobalScopes()->with('specialties')->whereIn('role_id', $roles);
+        // Técnicos de cuadrilla (8) disponibles para asignar trabajos
+        $query = User::withoutGlobalScopes()->with('specialties')->where('role_id', 8);
         
         if ($currentUser && $currentUser->role_id === 0) {
             // ROOT ve todos los técnicos

@@ -63,24 +63,6 @@ class TenantController extends Controller
             return response()->json(['error' => 'No autorizado'], 401);
         }
 
-        // Si es Técnico Externo (rol 2)
-        if ($user->role_id == 2) {
-            $daysRemaining = 0;
-            if ($user->subscription_expires_at) {
-                $daysRemaining = (int) now()->diffInDays(\Carbon\Carbon::parse($user->subscription_expires_at), false);
-            }
-            return response()->json([
-                'success'                 => true,
-                'is_technician'           => true,
-                'subscription_status'     => $user->subscription_status ?? 'active',
-                'subscription_start'      => $user->subscription_start,
-                'subscription_expires_at' => $user->subscription_expires_at,
-                'subscription_amount'     => $user->subscription_amount ?? 99.00,
-                'days_remaining'          => $daysRemaining,
-                'user'                    => $user
-            ]);
-        }
-
         $tenant = Tenant::where('owner_user_id', $user->id)
             ->orWhere('id', $user->tenant_id)
             ->orderBy('id', 'desc')
@@ -274,7 +256,7 @@ class TenantController extends Controller
         // Solo los autónomos (4/5) cambian de rol con el plan; a un contratista u otro rol no se le toca
         if ($tenant->owner_user_id) {
             $dueno = User::withoutGlobalScopes()->find($tenant->owner_user_id);
-            if ($dueno && in_array((int) $dueno->role_id, [4, 5], true)) {
+            if ($dueno && (int) $dueno->role_id === 4) {
                 $roleId = ($membershipType === 'autonomo_personal') ? 5 : 4;
                 User::withoutGlobalScopes()->where('id', $dueno->id)->update(['role_id' => $roleId]);
             }
@@ -336,7 +318,7 @@ class TenantController extends Controller
      * Listar técnicos en espera de autorización en la empresa del usuario logueado.
      */
     /** Roles que administran una Sala de espera. */
-    private const ROLES_SALA_ESPERA = [0, 1, 4, 5, 7];
+    private const ROLES_SALA_ESPERA = [0, 4, 7];
 
     public function pendingTechnicians()
     {
@@ -348,7 +330,7 @@ class TenantController extends Controller
 
         $query = User::withoutGlobalScopes()
             // El contratista solo ve a quienes piden entrar a su cuadrilla
-            ->whereIn('role_id', $esContratista ? \App\Services\Cuadrilla::ROLES_MIEMBRO : [2, 6, 7, 8])
+            ->whereIn('role_id', $esContratista ? \App\Services\Cuadrilla::ROLES_MIEMBRO : [6, 7, 8])
             ->where('approval_status', 'pending');
 
         if ((int) $user->role_id !== 0) {

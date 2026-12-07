@@ -21,7 +21,7 @@ use Illuminate\Support\Str;
  */
 class SugerenciaEspecialidadController extends Controller
 {
-    public const REVISORES = [0, 1];
+    public const REVISORES = [0];
     private const MAX_PENDIENTES = 5;
 
     // ───────────────────────── Ayudas (también las usan perfil, registro y especialidades) ─────────────────────────

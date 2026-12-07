@@ -10,8 +10,6 @@ use App\Models\WorkOrder;
 use App\Notifications\QuoteStatusUpdated;
 use App\Notifications\QuotePaymentReceived;
 use App\Notifications\QuotePaymentValidated;
-use App\Notifications\TechnicianQuoteSubmitted;
-use App\Notifications\TechnicianQuoteUpdated;
 use App\Notifications\QuoteRequoteRequestedNotification;
 use App\Notifications\QuoteRecotizadaNotification;
 
@@ -90,15 +88,12 @@ class QuoteController extends Controller
                         return response()->json(['error' => 'El cliente no contrató este equipo; ya no se puede cotizar.'], 422);
                     }
                     // La cotización para el cliente (la genera el admin) solo de los equipos marcados en el carrito
-                    if ($user && in_array((int) $user->role_id, [0, 1], true)
+                    if ($user && (int) $user->role_id === 0
                         && \App\Models\WorkOrderComponent::where('work_order_id', $quote->work_order_id)->count() >= 2
                         && $elemento->estado !== 'aceptado') {
                         return response()->json(['error' => 'Primero marca este equipo en el carrito del trabajo; después se genera su cotización para el cliente.'], 422);
                     }
                     $quote->work_order_component_id = $elemento->id;
-                } elseif ($user && (int) $user->role_id === 2
-                    && \App\Models\WorkOrderComponent::where('work_order_id', $quote->work_order_id)->count() >= 2) {
-                    return response()->json(['error' => 'Este trabajo tiene varios equipos: haz una cotización para cada uno.'], 422);
                 }
             }
 
@@ -110,14 +105,8 @@ class QuoteController extends Controller
                 $quote->is_unified_batch = filter_var($request->is_unified_batch, FILTER_VALIDATE_BOOLEAN);
             }
 
-            // Si el usuario es técnico (rol 2), el estado es "Pendiente de Admin"
-            if ($user && $user->role_id === 2) {
-                $quote->status = 'Pendiente de Admin';
-                $quote->created_by_role = 'Técnico';
-            } else {
-                $quote->status = 'Pendiente'; // Estado por defecto para Admin
-                $quote->created_by_role = 'Admin';
-            }
+            $quote->status = 'Pendiente';
+            $quote->created_by_role = 'Admin';
 
             // Si es manual, guardamos los textos
             if ($request->type === 'manual') {
@@ -166,36 +155,8 @@ class QuoteController extends Controller
                 }
             }
 
-            // Notificar a los administradores / autónomos si la crea un técnico
-            if ($user && $user->role_id === 2) {
-                $tenantId = $quote->tenant_id ?? $user->tenant_id ?? null;
-                if (!$tenantId && $quote->service_id) {
-                    $service = \App\Models\Service::find($quote->service_id);
-                    $tenantId = $service->tenant_id ?? ($service->property ? $service->property->tenant_id : null) ?? null;
-                } elseif (!$tenantId && $quote->work_order_id) {
-                    $workOrder = \App\Models\WorkOrder::find($quote->work_order_id);
-                    $tenantId = $workOrder->tenant_id ?? ($workOrder->property ? $workOrder->property->tenant_id : null) ?? null;
-                }
-
-                if ($tenantId) {
-                    $destinatarios = \App\Models\User::whereIn('role_id', [0, 1, 4])
-                        ->where('tenant_id', $tenantId)
-                        ->get();
-                    if ($destinatarios->isEmpty()) {
-                        $destinatarios = \App\Models\User::whereIn('role_id', [0, 1])->get();
-                    }
-                } else {
-                    $destinatarios = \App\Models\User::whereIn('role_id', [0, 1])->whereNull('tenant_id')->get();
-                    if ($destinatarios->isEmpty()) {
-                        $destinatarios = \App\Models\User::whereIn('role_id', [0, 1])->get();
-                    }
-                }
-
-                \Illuminate\Support\Facades\Notification::send($destinatarios, new TechnicianQuoteSubmitted($quote));
-            }
-
-            // Solo notificar al cliente si la crea el Admin (rol 0 o 1)
-            if ($user && in_array($user->role_id, [0, 1])) {
+            // Solo notificar al cliente si la crea Root
+            if ($user && (int) $user->role_id === 0) {
                 // Intentamos obtener el usuario del cliente desde Servicio o desde Orden de Trabajo
                 $quote->load(['service.property.client', 'workOrder.property.client']);
 
@@ -225,7 +186,7 @@ class QuoteController extends Controller
         try {
             $originalQuote = Quote::findOrFail($id);
             $user = auth('sanctum')->user() ?: auth()->user();
-            $isAdmin = $user && in_array($user->role_id, [0, 1]);
+            $isAdmin = $user && (int) $user->role_id === 0;
 
             // Si es un Admin editando la cotización de un técnico (y la original no es ya un borrador),
             // creamos una nueva cotización y vinculamos la original como 'Borrador Técnico'.
@@ -241,11 +202,7 @@ class QuoteController extends Controller
                 $originalQuote->save();
             } else {
                 $quote = $originalQuote;
-                if ($user && $user->role_id === 2) {
-                    $quote->status = 'Pendiente de Admin';
-                } else {
-                    $quote->status = 'Pendiente';
-                }
+                $quote->status = 'Pendiente';
             }
 
             $quote->type = $request->type;
@@ -283,36 +240,8 @@ class QuoteController extends Controller
 
             $quote->save();
 
-            // Notificar a los administradores / autónomos si la actualiza un técnico
-            if ($user && $user->role_id === 2) {
-                $tenantId = $quote->tenant_id ?? $user->tenant_id ?? null;
-                if (!$tenantId && $quote->service_id) {
-                    $service = \App\Models\Service::find($quote->service_id);
-                    $tenantId = $service->tenant_id ?? ($service->property ? $service->property->tenant_id : null) ?? null;
-                } elseif (!$tenantId && $quote->work_order_id) {
-                    $workOrder = \App\Models\WorkOrder::find($quote->work_order_id);
-                    $tenantId = $workOrder->tenant_id ?? ($workOrder->property ? $workOrder->property->tenant_id : null) ?? null;
-                }
-
-                if ($tenantId) {
-                    $destinatarios = \App\Models\User::whereIn('role_id', [0, 1, 4])
-                        ->where('tenant_id', $tenantId)
-                        ->get();
-                    if ($destinatarios->isEmpty()) {
-                        $destinatarios = \App\Models\User::whereIn('role_id', [0, 1])->get();
-                    }
-                } else {
-                    $destinatarios = \App\Models\User::whereIn('role_id', [0, 1])->whereNull('tenant_id')->get();
-                    if ($destinatarios->isEmpty()) {
-                        $destinatarios = \App\Models\User::whereIn('role_id', [0, 1])->get();
-                    }
-                }
-
-                \Illuminate\Support\Facades\Notification::send($destinatarios, new TechnicianQuoteUpdated($quote));
-            }
-
             // Notificar al cliente si edita el Admin
-            if ($user && in_array($user->role_id, [0, 1])) {
+            if ($user && (int) $user->role_id === 0) {
                 $quote->load(['service.property.client', 'workOrder.property.client']);
                 $cliente = $quote->service->property->client ?? $quote->workOrder->property->client ?? null;
                 if ($cliente && $cliente->user_id) {
@@ -350,47 +279,8 @@ class QuoteController extends Controller
                 'cashConfirmedBy'
             ]);
 
-            // Si es cliente (rol 3), filtrar por sus servicios o sus órdenes de trabajo en sus propiedades
-            if ($user && $user->role_id === 3) {
-                $clientIds = \App\Models\Client::where('user_id', $user->id)
-                    ->orWhere('email', $user->email)
-                    ->pluck('id')
-                    ->toArray();
-
-                $propertyIds = \App\Models\Property::whereIn('client_id', $clientIds)
-                    ->pluck('id')
-                    ->toArray();
-
-                $compartidas = \App\Services\AccesoPropiedad::compartidasCon($user);
-                // El filtro de abajo ya limita a lo suyo; el TenantScope dejaría fuera las compartidas de otro tenant
-                $quotesQuery = $quotesQuery->withoutGlobalScope(\App\Models\Scopes\TenantScope::class)->where(function ($q) use ($user, $clientIds, $propertyIds, $compartidas) {
-                    $q->whereHas('service.property', function ($query) use ($user, $clientIds, $propertyIds) {
-                        $query->whereIn('id', $propertyIds)
-                              ->orWhereIn('client_id', $clientIds)
-                              ->orWhereHas('client', function($cq) use ($user) {
-                                  $cq->where('user_id', $user->id)->orWhere('email', $user->email);
-                              });
-                    })->orWhereHas('workOrder.property', function ($query) use ($user, $clientIds, $propertyIds) {
-                        $query->whereIn('id', $propertyIds)
-                              ->orWhereIn('client_id', $clientIds)
-                              ->orWhereHas('client', function($cq) use ($user) {
-                                  $cq->where('user_id', $user->id)->orWhere('email', $user->email);
-                              });
-                    })->orWhereHas('workOrder', function ($query) use ($propertyIds) {
-                        $query->whereIn('property_id', $propertyIds);
-                    })->orWhereHas('service', function ($query) use ($propertyIds) {
-                        $query->whereIn('property_id', $propertyIds);
-                    })->orWhereHas('workOrder', function ($query) use ($compartidas) {
-                        // Propiedades que le compartieron: las usa como dueño
-                        $query->withoutGlobalScopes()->whereIn('property_id', $compartidas);
-                    })->orWhereHas('service', function ($query) use ($compartidas) {
-                        $query->withoutGlobalScopes()->whereIn('property_id', $compartidas);
-                    });
-                })->where(function($q) {
-                    $q->whereNull('created_by_role')->orWhere('created_by_role', '!=', 'Técnico');
-                });
-            } elseif ($user && $user->role_id === 4) {
-                // Autónomo: solo ve cotizaciones de su empresa (o de propiedades de su empresa)
+            if ($user && $user->role_id === 4) {
+                // Cliente del Mercado: solo ve cotizaciones de su empresa (o de propiedades de su empresa)
                 // y las de propiedades que le compartieron (las usa como dueño)
                 $compartidas = \App\Services\AccesoPropiedad::compartidasCon($user);
                 if (empty($user->tenant_id) && empty($compartidas)) {
@@ -455,7 +345,7 @@ class QuoteController extends Controller
                     if (!$client && $prop && $prop->client_id) {
                         $client = \App\Models\Client::find($prop->client_id);
                     }
-                    if (!$client && $user && $user->role_id === 3) {
+                    if (!$client && $user && (int) $user->role_id === 4) {
                         $client = \App\Models\Client::where('user_id', $user->id)->orWhere('email', $user->email)->first();
                     }
 
@@ -507,7 +397,7 @@ class QuoteController extends Controller
 
                     $scheduledFormatted = $wo?->scheduled_at ? $wo->scheduled_at->format('d/m/Y') : ($serv?->scheduled_start ? date('d/m/Y', strtotime($serv->scheduled_start)) : ($quote->created_at ? $quote->created_at->format('d/m/Y') : 'Pendiente'));
 
-                    $clienteNombre = $client?->name ?? ($user && $user->role_id === 3 ? trim($user->first_name . ' ' . $user->last_name) : 'Sin Cliente');
+                    $clienteNombre = $client?->name ?? ($user && (int) $user->role_id === 4 ? trim($user->first_name . ' ' . $user->last_name) : 'Sin Cliente');
 
                     return [
                         'id' => $quote->id,
@@ -536,8 +426,8 @@ class QuoteController extends Controller
                         'cliente_nombre' => $clienteNombre,
                         'cliente_id' => $client->id ?? null,
                         'cliente_user_id' => $client->user_id ?? null,
-                        'cliente_telefono' => $client?->phone ?? ($user && $user->role_id === 3 ? ($user->phone_number ?? '') : ''),
-                        'cliente_email' => $client?->email ?? ($user && $user->role_id === 3 ? $user->email : ''),
+                        'cliente_telefono' => $client?->phone ?? ($user && (int) $user->role_id === 4 ? ($user->phone_number ?? '') : ''),
+                        'cliente_email' => $client?->email ?? ($user && (int) $user->role_id === 4 ? $user->email : ''),
                         'cliente_tipo_propiedad' => strtoupper($prop?->type ?? 'CASA'),
                         'tecnico' => $tecnicoModel ? ($tecnicoModel->first_name . ' ' . $tecnicoModel->last_name) : 'Sin Técnico',
                         'tecnico_id' => $tecnicoModel->id ?? null,
@@ -570,7 +460,7 @@ class QuoteController extends Controller
                         'type' => $quote->type,
                         'concept' => $quote->concept,
                         'observations' => $quote->observations,
-                        'internal_observations' => ($user && $user->role_id !== 3) ? ($quote->internal_observations ?? null) : null,
+                        'internal_observations' => ($user && (int) $user->role_id !== 4) ? ($quote->internal_observations ?? null) : null,
                         'created_by_role' => $quote->created_by_role ?? 'Admin',
                         'parent_id' => $quote->parent_id ?? null,
                         'archivo_url' => $quote->file_path ? (str_starts_with($quote->file_path, 'http') ? $quote->file_path : asset('storage/' . ltrim($quote->file_path, '/'))) : null,
@@ -597,142 +487,137 @@ class QuoteController extends Controller
                     ];
                 });
 
-            // Cargar Cotizaciones de la Red (NetworkQuotes).
-            // Los admins de Agente Solutions (rol 1) no las ven: son del ecosistema de Agente Market
-            // (técnicos independientes). Root las sigue viendo porque administra Mercado / Red.
-            $excluirRed = $user && (int) $user->role_id === 1;
-            if (!$excluirRed) {
-                try {
-                    $networkQuotesQuery = \App\Models\NetworkQuote::withoutGlobalScopes()
-                        ->with([
-                            'workOrder' => function ($q) {
-                                $q->withoutGlobalScopes()->with([
-                                    'property' => function ($qp) {
-                                        $qp->withoutGlobalScopes()->with('client'); }
-                                ]);
-                            },
-                            'technician' => function ($q) {
-                                $q->withoutGlobalScopes(); }
-                        ]);
+            // Cargar Cotizaciones de la Red (NetworkQuotes)
+            try {
+                $networkQuotesQuery = \App\Models\NetworkQuote::withoutGlobalScopes()
+                    ->with([
+                        'workOrder' => function ($q) {
+                            $q->withoutGlobalScopes()->with([
+                                'property' => function ($qp) {
+                                    $qp->withoutGlobalScopes()->with('client'); }
+                            ]);
+                        },
+                        'technician' => function ($q) {
+                            $q->withoutGlobalScopes(); }
+                    ]);
 
-                    if ($user) {
-                        // Cada técnico ve solo sus cotizaciones (antes el 6 y el 7 veían las de todos)
-                        if (\App\Services\RolesRed::esCualquierTecnico($user->role_id)) {
-                            $networkQuotesQuery->where('technician_id', $user->id);
-                        } elseif (in_array((int) $user->role_id, [3, 4, 5], true)) {
-                            // Las de su empresa (rol 4 con tenant), las de sus propiedades y las de propiedades
-                            // que le compartieron (las usa como dueño). Sin tenant no se filtra por tenant NULL.
-                            $compartidas = \App\Services\AccesoPropiedad::compartidasCon($user);
-                            $networkQuotesQuery->where(function ($w) use ($user, $compartidas) {
-                                // Cliente particular (4) y gestor (5): las órdenes de su empresa (antes el 5 veía las de todos)
-                                if (in_array((int) $user->role_id, [4, 5], true) && !empty($user->tenant_id)) {
-                                    $w->whereHas('workOrder', function ($q) use ($user) {
-                                        $q->withoutGlobalScopes()->where('tenant_id', $user->tenant_id);
-                                    });
-                                }
-                                $w->orWhereHas('workOrder.property.client', function ($q) use ($user) {
-                                    $q->withoutGlobalScopes()->where(function ($c) use ($user) {
-                                        $c->where('user_id', $user->id)->orWhere('email', $user->email);
-                                    });
-                                })->orWhereHas('workOrder', function ($q) use ($compartidas) {
-                                    $q->withoutGlobalScopes()->whereIn('property_id', $compartidas);
+                if ($user) {
+                    // Cada técnico ve solo sus cotizaciones (antes el 6 y el 7 veían las de todos)
+                    if (\App\Services\RolesRed::esCualquierTecnico($user->role_id)) {
+                        $networkQuotesQuery->where('technician_id', $user->id);
+                    } elseif (in_array((int) $user->role_id, [4], true)) {
+                        // Las de su empresa (rol 4 con tenant), las de sus propiedades y las de propiedades
+                        // que le compartieron (las usa como dueño). Sin tenant no se filtra por tenant NULL.
+                        $compartidas = \App\Services\AccesoPropiedad::compartidasCon($user);
+                        $networkQuotesQuery->where(function ($w) use ($user, $compartidas) {
+                            // Cliente particular (4): las órdenes de su empresa
+                            if ((int) $user->role_id === 4 && !empty($user->tenant_id)) {
+                                $w->whereHas('workOrder', function ($q) use ($user) {
+                                    $q->withoutGlobalScopes()->where('tenant_id', $user->tenant_id);
                                 });
+                            }
+                            $w->orWhereHas('workOrder.property.client', function ($q) use ($user) {
+                                $q->withoutGlobalScopes()->where(function ($c) use ($user) {
+                                    $c->where('user_id', $user->id)->orWhere('email', $user->email);
+                                });
+                            })->orWhereHas('workOrder', function ($q) use ($compartidas) {
+                                $q->withoutGlobalScopes()->whereIn('property_id', $compartidas);
                             });
-                        }
+                        });
+                    }
+                }
+
+                $networkQuotes = $networkQuotesQuery->orderBy('created_at', 'desc')->get()->map(function ($nq) use ($user) {
+                    $wo = $nq->workOrder;
+                    $prop = $wo?->property;
+                    $client = $prop?->client;
+                    $clientName = $client ? (trim($client->first_name . ' ' . $client->last_name) ?: $client->name) : ($wo?->owner_name ?? ($user && (int) $user->role_id === 4 ? trim($user->first_name . ' ' . $user->last_name) : 'Cliente de la Red'));
+                    $propName = $prop?->property_name ?: 'Propiedad en Red';
+                    $propAddress = $prop?->address ?: 'Dirección no especificada';
+                    $techName = $nq->technician ? trim($nq->technician->first_name . ' ' . $nq->technician->last_name) : 'Técnico de la Red';
+
+                    $statusMapped = match ($nq->status) {
+                        'accepted' => 'Aprobado',
+                        'rejected' => 'Rechazado',
+                        default => 'Por Pagar'
+                    };
+
+                    $tipoFalla = $wo?->type ?: 'Mantenimiento en Red';
+                    $equipo = $wo?->equipment ?: 'otro';
+                    $zona = $wo?->zone ?: 'General';
+                    $descLimpia = $wo?->description ?: ($nq->message ?: 'Trabajo publicado en la Red');
+                
+                    $rEvidencias = [];
+                    if ($wo?->evidence_path) $rEvidencias[] = str_starts_with($wo->evidence_path, 'http') ? $wo->evidence_path : asset('storage/' . ltrim($wo->evidence_path, '/'));
+                    if ($wo?->evidence_path_2) $rEvidencias[] = str_starts_with($wo->evidence_path_2, 'http') ? $wo->evidence_path_2 : asset('storage/' . ltrim($wo->evidence_path_2, '/'));
+
+                    $fotoFachada = $prop?->facade_photo_path ?: ($wo?->evidence_path ?: $wo?->evidence_path_2);
+                    if ($fotoFachada && !str_starts_with($fotoFachada, 'http')) {
+                        $fotoFachada = asset('storage/' . ltrim($fotoFachada, '/'));
                     }
 
-                    $networkQuotes = $networkQuotesQuery->orderBy('created_at', 'desc')->get()->map(function ($nq) use ($user) {
-                        $wo = $nq->workOrder;
-                        $prop = $wo?->property;
-                        $client = $prop?->client;
-                        $clientName = $client ? (trim($client->first_name . ' ' . $client->last_name) ?: $client->name) : ($wo?->owner_name ?? ($user && $user->role_id === 3 ? trim($user->first_name . ' ' . $user->last_name) : 'Cliente de la Red'));
-                        $propName = $prop?->property_name ?: 'Propiedad en Red';
-                        $propAddress = $prop?->address ?: 'Dirección no especificada';
-                        $techName = $nq->technician ? trim($nq->technician->first_name . ' ' . $nq->technician->last_name) : 'Técnico de la Red';
+                    $conceptTitle = $wo ? ($wo->type . ($wo->equipment ? ' - ' . $wo->equipment : '')) : 'Trabajo de la Red';
 
-                        $statusMapped = match ($nq->status) {
-                            'accepted' => 'Aprobado',
-                            'rejected' => 'Rechazado',
-                            default => 'Por Pagar'
-                        };
+                    return [
+                        'id' => 'net_' . $nq->id,
+                        'network_quote_id' => $nq->id,
+                        'is_network_quote' => true,
+                        'property_id' => $wo?->property_id,
+                        'service_id' => null,
+                        'work_order_id' => $nq->work_order_id,
+                        'folio' => 'RED-' . str_pad($nq->id, 3, '0', STR_PAD_LEFT),
+                        'cliente' => $clientName ?: 'Cliente de la Red',
+                        'cliente_nombre' => $clientName ?: 'Cliente de la Red',
+                        'cliente_id' => $client?->id,
+                        'cliente_user_id' => $client?->user_id,
+                        'cliente_telefono' => $client?->phone ?? ($user && (int) $user->role_id === 4 ? ($user->phone_number ?? '') : ''),
+                        'cliente_email' => $client?->email ?? ($user && (int) $user->role_id === 4 ? $user->email : ''),
+                        'cliente_tipo_propiedad' => strtoupper($prop?->type ?? 'CASA'),
+                        'tecnico' => $techName,
+                        'tecnico_id' => $nq->technician_id,
+                        'tecnico_user_id' => $nq->technician_id,
+                        'propiedad_nombre' => $propName,
+                        'propiedad_direccion' => $propAddress,
+                        'propiedad_curp' => $prop?->custom_curp ?: "RED-{$nq->id}",
+                        'propiedad_coordenadas' => $prop?->coordinates ?? null,
+                        'propiedad_foto' => $fotoFachada,
+                        'foto_fachada' => $fotoFachada,
+                        'tipo_falla' => $tipoFalla,
+                        'zona' => $zona,
+                        'equipo' => $equipo,
+                        'descripcion_problema' => $descLimpia,
+                        'evidencias' => $rEvidencias,
+                        'problemas_lote' => [],
+                        'prioridad' => $wo?->priority ?? 'Normal',
+                        'scheduled_at' => $wo?->scheduled_at ? $wo->scheduled_at->format('d/m/Y') : ($nq->created_at ? $nq->created_at->format('d/m/Y') : 'Pendiente'),
+                        'fecha' => $nq->created_at ? $nq->created_at->format('Y-m-d') : date('Y-m-d'),
+                        'created_at' => $nq->created_at,
+                        'total' => (float) $nq->price,
+                        'estimated_amount' => (float) $nq->price,
+                        'status' => $statusMapped,
+                        'network_status' => $nq->status,
+                        'type' => 'manual',
+                        'concept' => json_encode([
+                            'conceptos' => [
+                                [
+                                    'descripcion' => $conceptTitle,
+                                    'cantidad' => 1,
+                                    'precio_u' => (float) $nq->price,
+                                    'precio' => (float) $nq->price
+                                ]
+                            ],
+                            'materiales' => []
+                        ]),
+                        'observations' => $nq->message ?: ($wo?->description ?? 'Cotización enviada en la Red de Trabajos'),
+                        'created_by_role' => 'Técnico de la Red',
+                        'payment_status' => $nq->status === 'accepted' ? 'Pagado' : 'Pendiente',
+                        'chat_history' => $nq->chat_history ?? [],
+                    ];
+                });
 
-                        $tipoFalla = $wo?->type ?: 'Mantenimiento en Red';
-                        $equipo = $wo?->equipment ?: 'otro';
-                        $zona = $wo?->zone ?: 'General';
-                        $descLimpia = $wo?->description ?: ($nq->message ?: 'Trabajo publicado en la Red');
-                    
-                        $rEvidencias = [];
-                        if ($wo?->evidence_path) $rEvidencias[] = str_starts_with($wo->evidence_path, 'http') ? $wo->evidence_path : asset('storage/' . ltrim($wo->evidence_path, '/'));
-                        if ($wo?->evidence_path_2) $rEvidencias[] = str_starts_with($wo->evidence_path_2, 'http') ? $wo->evidence_path_2 : asset('storage/' . ltrim($wo->evidence_path_2, '/'));
-
-                        $fotoFachada = $prop?->facade_photo_path ?: ($wo?->evidence_path ?: $wo?->evidence_path_2);
-                        if ($fotoFachada && !str_starts_with($fotoFachada, 'http')) {
-                            $fotoFachada = asset('storage/' . ltrim($fotoFachada, '/'));
-                        }
-
-                        $conceptTitle = $wo ? ($wo->type . ($wo->equipment ? ' - ' . $wo->equipment : '')) : 'Trabajo de la Red';
-
-                        return [
-                            'id' => 'net_' . $nq->id,
-                            'network_quote_id' => $nq->id,
-                            'is_network_quote' => true,
-                            'property_id' => $wo?->property_id,
-                            'service_id' => null,
-                            'work_order_id' => $nq->work_order_id,
-                            'folio' => 'RED-' . str_pad($nq->id, 3, '0', STR_PAD_LEFT),
-                            'cliente' => $clientName ?: 'Cliente de la Red',
-                            'cliente_nombre' => $clientName ?: 'Cliente de la Red',
-                            'cliente_id' => $client?->id,
-                            'cliente_user_id' => $client?->user_id,
-                            'cliente_telefono' => $client?->phone ?? ($user && $user->role_id === 3 ? ($user->phone_number ?? '') : ''),
-                            'cliente_email' => $client?->email ?? ($user && $user->role_id === 3 ? $user->email : ''),
-                            'cliente_tipo_propiedad' => strtoupper($prop?->type ?? 'CASA'),
-                            'tecnico' => $techName,
-                            'tecnico_id' => $nq->technician_id,
-                            'tecnico_user_id' => $nq->technician_id,
-                            'propiedad_nombre' => $propName,
-                            'propiedad_direccion' => $propAddress,
-                            'propiedad_curp' => $prop?->custom_curp ?: "RED-{$nq->id}",
-                            'propiedad_coordenadas' => $prop?->coordinates ?? null,
-                            'propiedad_foto' => $fotoFachada,
-                            'foto_fachada' => $fotoFachada,
-                            'tipo_falla' => $tipoFalla,
-                            'zona' => $zona,
-                            'equipo' => $equipo,
-                            'descripcion_problema' => $descLimpia,
-                            'evidencias' => $rEvidencias,
-                            'problemas_lote' => [],
-                            'prioridad' => $wo?->priority ?? 'Normal',
-                            'scheduled_at' => $wo?->scheduled_at ? $wo->scheduled_at->format('d/m/Y') : ($nq->created_at ? $nq->created_at->format('d/m/Y') : 'Pendiente'),
-                            'fecha' => $nq->created_at ? $nq->created_at->format('Y-m-d') : date('Y-m-d'),
-                            'created_at' => $nq->created_at,
-                            'total' => (float) $nq->price,
-                            'estimated_amount' => (float) $nq->price,
-                            'status' => $statusMapped,
-                            'network_status' => $nq->status,
-                            'type' => 'manual',
-                            'concept' => json_encode([
-                                'conceptos' => [
-                                    [
-                                        'descripcion' => $conceptTitle,
-                                        'cantidad' => 1,
-                                        'precio_u' => (float) $nq->price,
-                                        'precio' => (float) $nq->price
-                                    ]
-                                ],
-                                'materiales' => []
-                            ]),
-                            'observations' => $nq->message ?: ($wo?->description ?? 'Cotización enviada en la Red de Trabajos'),
-                            'created_by_role' => 'Técnico de la Red',
-                            'payment_status' => $nq->status === 'accepted' ? 'Pagado' : 'Pendiente',
-                            'chat_history' => $nq->chat_history ?? [],
-                        ];
-                    });
-
-                    $quotes = $quotes->concat($networkQuotes);
-                } catch (\Throwable $netErr) {
-                    \Log::warning("Error cargando network quotes en QuoteController: " . $netErr->getMessage());
-                }
+                $quotes = $quotes->concat($networkQuotes);
+            } catch (\Throwable $netErr) {
+                \Log::warning("Error cargando network quotes en QuoteController: " . $netErr->getMessage());
             }
 
             return response()->json($quotes, 200);
@@ -880,13 +765,11 @@ class QuoteController extends Controller
                 }
 
                 $senderRole = 'Usuario';
-                if ($user->role_id == 3)
-                    $senderRole = 'Cliente';
-                elseif ($user->role_id == 4)
+                if ($user->role_id == 4)
                     $senderRole = 'Autónomo';
                 elseif (\App\Services\RolesRed::esCualquierTecnico($user->role_id))
                     $senderRole = 'Técnico de la Red';
-                elseif (in_array($user->role_id, [0, 1]))
+                elseif ((int) $user->role_id === 0)
                     $senderRole = 'Admin';
 
                 $newMessage = [
@@ -927,7 +810,7 @@ class QuoteController extends Controller
             $newMessage = [
                 'sender_id' => $user->id,
                 'sender_name' => $user->name ?? $user->first_name . ' ' . $user->last_name,
-                'sender_role' => $user->role_id == 3 ? 'Cliente' : ($user->role_id == 2 ? 'Técnico' : 'Admin'),
+                'sender_role' => (int) $user->role_id === 4 ? 'Cliente' : (\App\Services\RolesRed::esCualquierTecnico($user->role_id) ? 'Técnico' : 'Admin'),
                 'message' => $request->message,
                 'created_at' => now()->toIso8601String(),
             ];
@@ -942,13 +825,13 @@ class QuoteController extends Controller
             $quote->load(['service.property.client', 'workOrder.property.client']);
             $senderNameStr = $user->name ?? $user->first_name . ' ' . $user->last_name;
 
-            if ($user->role_id == 3) {
-                // Si lo mandó el Cliente, notificamos a los Admins
-                $admins = User::whereIn('role_id', [0, 1])->get();
+            if ((int) $user->role_id === 4) {
+                // Si lo mandó el Cliente, notificamos a Root
+                $admins = User::where('role_id', 0)->get();
                 \Illuminate\Support\Facades\Notification::send($admins, new \App\Notifications\NewQuoteMessageNotification($quote, $senderNameStr, 'Cliente'));
             } else {
                 // Si lo mandó Admin o Técnico, notificamos al Cliente
-                $roleStr = $user->role_id == 2 ? 'Técnico' : 'Admin';
+                $roleStr = \App\Services\RolesRed::esCualquierTecnico($user->role_id) ? 'Técnico' : 'Admin';
                 $cliente = $quote->service->property->client ?? $quote->workOrder->property->client ?? null;
                 if ($cliente && $cliente->user_id) {
                     $clienteUser = User::find($cliente->user_id);
@@ -986,7 +869,7 @@ class QuoteController extends Controller
             $quote->save();
 
             // Notificar a los administradores
-            $admins = \App\Models\User::whereIn('role_id', [0, 1])->get();
+            $admins = \App\Models\User::where('role_id', 0)->get();
             \Illuminate\Support\Facades\Notification::send($admins, new QuotePaymentReceived($quote));
 
             return response()->json(['message' => 'Comprobante recibido exitosamente.', 'quote' => $quote]);
@@ -1060,7 +943,7 @@ class QuoteController extends Controller
             $user = auth('sanctum')->user() ?: auth()->user();
             $clientName = trim(($user?->first_name ?? '') . ' ' . ($user?->last_name ?? 'Cliente'));
             if (!$clientName) $clientName = 'Cliente';
-            $admins = User::whereIn('role_id', [0, 1])->get();
+            $admins = User::where('role_id', 0)->get();
 
             // Si es cotización de la Red
             if (is_string($id) && str_starts_with($id, 'net_')) {
@@ -1177,7 +1060,7 @@ class QuoteController extends Controller
             $user = auth('sanctum')->user() ?: auth()->user();
             $clientName = trim(($user?->first_name ?? '') . ' ' . ($user?->last_name ?? 'Cliente'));
             if (!$clientName) $clientName = 'Cliente';
-            $admins = User::whereIn('role_id', [0, 1])->get();
+            $admins = User::where('role_id', 0)->get();
             $folios = [];
             $processedCount = 0;
 
@@ -1288,7 +1171,7 @@ class QuoteController extends Controller
     {
         try {
             $user = auth('sanctum')->user() ?: auth()->user();
-            if (!$user || !in_array($user->role_id, [0, 1, 4])) {
+            if (!$user || !in_array($user->role_id, [0, 4])) {
                 return response()->json(['error' => 'No autorizado'], 403);
             }
 
@@ -1422,7 +1305,7 @@ class QuoteController extends Controller
     {
         try {
             $user = auth('sanctum')->user() ?: auth()->user();
-            if (!$user || !in_array($user->role_id, [0, 1, 4])) {
+            if (!$user || !in_array($user->role_id, [0, 4])) {
                 return response()->json(['error' => 'No autorizado'], 403);
             }
 
@@ -1547,13 +1430,13 @@ class QuoteController extends Controller
 
             if ($tenantId) {
                 $destinatarios = User::where(function($q) use ($tenantId) {
-                    $q->whereIn('role_id', [0, 1])
+                    $q->where('role_id', 0)
                       ->orWhere(function($sub) use ($tenantId) {
                           $sub->where('role_id', 4)->where('tenant_id', $tenantId);
                       });
                 })->get();
             } else {
-                $destinatarios = User::whereIn('role_id', [0, 1])->get();
+                $destinatarios = User::where('role_id', 0)->get();
             }
 
             if ($destinatarios->isNotEmpty()) {
