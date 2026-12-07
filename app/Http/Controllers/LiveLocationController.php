@@ -307,6 +307,7 @@ class LiveLocationController extends Controller
             'action' => $action,
             'created_at' => now(),
         ]);
+        app()->terminating(fn () => \App\Services\Retencion::accesosMapa());
     }
 
     // Primer día (hora de Mérida) que todavía se conserva: hoy y los 29 días anteriores

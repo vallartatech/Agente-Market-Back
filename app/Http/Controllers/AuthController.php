@@ -337,6 +337,9 @@ class AuthController extends Controller
 
     public function login(Request $request)
     {
+        // Al terminar la respuesta: borra las sesiones sin usar en 60 días (una vez al día)
+        app()->terminating(fn () => \App\Services\Retencion::sesionesSinUso());
+
         $request->validate([
             'email' => 'required|string',
             'password' => 'required|string',

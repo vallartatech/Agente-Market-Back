@@ -6,10 +6,17 @@ use Illuminate\Http\Request;
 
 class NotificationController extends Controller
 {
+    // Al terminar la respuesta: borra las notificaciones leídas hace más de 60 días (una vez al día)
+    private function limpiarLeidasViejas(): void
+    {
+        app()->terminating(fn () => \App\Services\Retencion::notificacionesLeidas());
+    }
+
     // Fetch unread notifications for the logged-in user
     public function getUnread(Request $request)
     {
         $user = $request->user();
+        $this->limpiarLeidasViejas();
         
         return response()->json([
             'success' => true,
@@ -62,6 +69,7 @@ class NotificationController extends Controller
     public function getAll(Request $request)
     {
         $user = $request->user();
+        $this->limpiarLeidasViejas();
         
         return response()->json([
             'success' => true,
