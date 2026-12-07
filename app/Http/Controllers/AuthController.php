@@ -600,15 +600,6 @@ class AuthController extends Controller
             ], 200);
         }
 
-        if ($user->approval_status === 'pending_link') {
-            return response()->json([
-                'status' => 'pending_link',
-                'user_id' => $user->id,
-                'email' => $user->email,
-                'error' => 'No tienes un Autónomo o Empresa vinculada. Por favor ingresa el código.'
-            ], 403);
-        }
-
         if ($user->is_active == 0) {
             return response()->json([
                 'error' => 'No puedes acceder a tu cuenta, por favor contactate con el servicio de soporte.'
@@ -786,36 +777,5 @@ class AuthController extends Controller
         return $status === \Illuminate\Support\Facades\Password::PASSWORD_RESET
                     ? response()->json(['success' => true, 'message' => 'Contraseña restablecida correctamente.'])
                     : response()->json(['success' => false, 'message' => 'El token es inválido o ha expirado.'], 400);
-    }
-
-    public function linkCompany(Request $request)
-    {
-        $request->validate([
-            'user_id' => 'required|exists:users,id',
-            'company_code' => 'required|string',
-        ]);
-
-        $user = User::findOrFail($request->user_id);
-        
-        $tenant = Tenant::where('code', $request->company_code)
-                        ->orWhere('phone', $request->company_code)
-                        ->first();
-                        
-        if (!$tenant) {
-            return response()->json([
-                'success' => false,
-                'message' => 'El código de empresa ingresado no existe.'
-            ], 404);
-        }
-
-        $user->tenant_id = $tenant->id;
-        $user->approval_status = 'pending';
-        $user->save();
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Vinculación exitosa. Tu cuenta ahora está en espera de aprobación por el administrador de ' . $tenant->name,
-            'status' => 'pending'
-        ]);
     }
 }
