@@ -1147,6 +1147,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/propiedades/servicios', [PropertyController::class, 'storeWorkOrder']);
     Route::get('/propiedades/{id}/work-orders', [PropertyController::class, 'getWorkOrders']);
     Route::put('/work-orders/{id}/status', [PropertyController::class, 'updateWorkOrderStatus']);
+    // El cliente edita o borra su solicitud mientras no haya aceptado una cotización (409 si ya hay trabajo en curso)
+    Route::put('/work-orders/{id}/solicitud', [\App\Http\Controllers\SolicitudClienteController::class, 'actualizar'])->whereNumber('id');
+    Route::delete('/work-orders/{id}/solicitud', [\App\Http\Controllers\SolicitudClienteController::class, 'borrar'])->whereNumber('id');
     // Trabajos con varios elementos y ciclos de mantenimiento (Agente Solutions)
     Route::get('/work-orders/{id}/elementos', [\App\Http\Controllers\MaintenanceController::class, 'elementosDeOrden']);
     // Carrito de cotizaciones por equipo: el admin elige qué equipos contrata el cliente (definitivo al finalizar)

@@ -474,6 +474,9 @@ class PropertyController extends Controller
                 'created_at' => $fecha($r->created_at),
             ];
 
+            // Solicitudes que el cliente todavía puede editar o borrar (nadie la ha tomado)
+            $bloqueadas = \App\Services\SolicitudEditable::bloqueadas($workOrders->pluck('id')->map(fn ($v) => (int) $v)->all());
+
             $trabajos = $workOrders->map(fn ($wo) => [
                 'uid' => "wo-{$wo->id}",
                 'id' => $wo->id,
@@ -482,7 +485,11 @@ class PropertyController extends Controller
                 'titulo' => $wo->type ? trim($wo->type . ($wo->equipment ? " - {$wo->equipment}" : '')) : ($wo->zone ?: 'Trabajo'),
                 'tipo' => $wo->type,
                 'zona' => $wo->zone,
+                'equipo' => $wo->equipment,
                 'descripcion' => $limpiar($wo->description),
+                'descripcion_cliente' => \App\Services\SolicitudEditable::textoCliente($wo->description),
+                'en_mercado' => (bool) $wo->publish_network,
+                'editable' => \App\Services\SolicitudEditable::ordenLibre($wo) && !in_array((int) $wo->id, $bloqueadas, true),
                 'status' => $wo->status,
                 'prioridad' => $wo->priority,
                 'scheduled_at' => $fecha($wo->scheduled_at),
