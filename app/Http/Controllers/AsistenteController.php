@@ -49,8 +49,6 @@ class AsistenteController extends Controller
         'menu-perfil' => 'Botón del perfil (ahí están Mi Perfil, Mis técnicos y Cerrar Sesión)',
         'calendario' => 'Botón del Calendario (citas)',
         'publicar-problema' => 'Botón Publicar problema del Mercado (otra forma de solicitar un servicio)',
-        'pestana-en-red' => 'Pestaña En Mercado (solicitudes esperando cotizaciones)',
-        'pestana-aceptados' => 'Pestaña Aceptados del Mercado (trabajos con técnico asignado)',
         'ver-ofertas' => 'Botón Ver ofertas / Coordinar de una publicación en el Mercado (ahí se aceptan cotizaciones, se chatea y se confirma la llegada)',
         'agregar-favorito' => 'Botón Agregar a favoritos de un técnico en Mis técnicos',
     ];
