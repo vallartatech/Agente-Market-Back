@@ -335,7 +335,13 @@ Route::get('/mercado-trabajos', function (\Illuminate\Http\Request $request) {
             ->get(['id', 'first_name', 'last_name'])
             ->mapWithKeys(fn ($u) => [$u->id => trim("{$u->first_name} {$u->last_name}") ?: $u->name]);
 
-        $jobs->transform(function ($job) use ($authUser, $nombresDirigidos, $request, $cotizadosPorMiCuadrilla) {
+        // Cliente: segunda cotización por responder en cada trabajo (marca "Te toca" en la tarjeta)
+        $segundasPorResponder = $request->boolean('only_mine')
+            ? \App\Services\SegundaCotizacionRed::pendientesPorOrden($jobs->pluck('id')->all())
+            : [];
+
+        $jobs->transform(function ($job) use ($authUser, $nombresDirigidos, $request, $cotizadosPorMiCuadrilla, $segundasPorResponder) {
+            $job->segunda_por_responder = $segundasPorResponder[$job->id] ?? null;
             $job->dirigida_a_mi = $authUser && $job->tecnico_dirigido_id && (int) $job->tecnico_dirigido_id === (int) $authUser->id;
             // Para el contratista: quién de su cuadrilla ya cotizó este trabajo
             $job->cotizado_por_cuadrilla = $cotizadosPorMiCuadrilla[$job->id] ?? [];
@@ -864,6 +870,8 @@ Route::middleware('auth:sanctum')->group(function () {
             'por_confirmar' => $pendientes['por_confirmar'],
             'segunda_por_confirmar' => $segunda['por_confirmar'],
             'actualizar_calificacion' => $segunda['actualizar_calificacion'],
+            // Segundas cotizaciones por aceptar o rechazar (aviso en el mapa del cliente)
+            'segunda_por_responder' => $segunda['por_responder'],
             'horas_auto' => \App\Services\TrabajoFinalizadoRed::HORAS_AUTO,
         ]);
     });

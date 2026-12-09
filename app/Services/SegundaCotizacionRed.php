@@ -97,7 +97,7 @@ final class SegundaCotizacionRed
      */
     public static function pendientesCliente(User $user): array
     {
-        $vacio = ['por_confirmar' => [], 'actualizar_calificacion' => []];
+        $vacio = ['por_confirmar' => [], 'actualizar_calificacion' => [], 'por_responder' => []];
         if (!self::hayTabla()) return $vacio;
         $propiedades = TrabajoFinalizadoRed::propiedadesDe($user);
         if (empty($propiedades)) return $vacio;
@@ -134,7 +134,51 @@ final class SegundaCotizacionRed
                 $actualizar[] = $dato;
             }
         }
-        return ['por_confirmar' => $porConfirmar, 'actualizar_calificacion' => $actualizar];
+        return [
+            'por_confirmar' => $porConfirmar,
+            'actualizar_calificacion' => $actualizar,
+            'por_responder' => self::porResponderCliente($user, $propiedades),
+        ];
+    }
+
+    /**
+     * Segundas cotizaciones que el técnico envió y el cliente aún no responde (aviso del mapa).
+     * Solo las que este usuario puede responder (dueño o invitado), como en SegundaCotizacionController::responder.
+     */
+    public static function porResponderCliente(User $user, array $propiedades): array
+    {
+        $pendientes = SegundaCotizacion::where('status', 'pending')
+            ->where('technician_id', '!=', $user->id)
+            ->whereIn('work_order_id', DB::table('work_orders')->whereIn('property_id', $propiedades)->select('id'))
+            ->orderBy('created_at')
+            ->get();
+
+        $lista = [];
+        foreach ($pendientes as $s) {
+            $orden = WorkOrder::withoutGlobalScopes()->find($s->work_order_id);
+            if (!$orden || str_starts_with((string) $orden->status, 'Cancelado')) continue;
+            if (!\App\Http\Controllers\AjusteCotizacionController::puedeResponderPorDueno($user, $orden)) continue;
+            $tecnico = User::withoutGlobalScopes()->find($s->technician_id);
+            $lista[] = [
+                'segunda_cotizacion_id' => (int) $s->id,
+                'work_order_id' => (int) $s->work_order_id,
+                'version' => (int) $s->version,
+                'titulo' => self::titulo($orden),
+                'precio' => (float) $s->precio,
+                'descripcion' => $s->descripcion,
+                'tecnico' => ['nombre' => $tecnico ? (trim("{$tecnico->first_name} {$tecnico->last_name}") ?: $tecnico->name) : 'El técnico'],
+                'created_at' => optional($s->created_at)->toIso8601String(),
+            ];
+        }
+        return $lista;
+    }
+
+    /** { work_order_id => precio } de las segundas cotizaciones por responder (marca de la tarjeta del Mercado). */
+    public static function pendientesPorOrden(array $ordenIds): array
+    {
+        if (!self::hayTabla() || empty($ordenIds)) return [];
+        return SegundaCotizacion::where('status', 'pending')->whereIn('work_order_id', $ordenIds)
+            ->pluck('precio', 'work_order_id')->map(fn ($p) => (float) $p)->all();
     }
 
     // ───────────────────────── Avisos ─────────────────────────
